@@ -1,142 +1,109 @@
-name: Build Android GDExtension
+name: Build Android GDExtension (All ABIs)
 
-on:
-  workflow_dispatch:
+'on':
   push:
+    branches: [main, master]
     paths:
       - 'src/**'
-      - 'android/plugin/**'
       - 'addons/notifications/**'
       - 'SConstruct'
       - '.github/workflows/build-android-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  build-android:
+    name: Build ${{ matrix.gdext_arch }}
     runs-on: ubuntu-22.04
-
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x86_64]
-        target: [template_debug, template_release]
+        include:
+          - scons_arch: arm64
+            gdext_arch: arm64
+          - scons_arch: arm32
+            gdext_arch: arm32
+          - scons_arch: x86_64
+            gdext_arch: x86_64
+          - scons_arch: x86_32
+            gdext_arch: x86
 
     steps:
-      - name: Checkout project
+      - name: Checkout extension
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - name: Checkout godot-cpp
+        uses: actions/checkout@v4
         with:
-          distribution: temurin
-          java-version: '17'
+          repository: godotengine/godot-cpp
+          ref: 10.0.0-stable
+          path: godot-cpp
 
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential scons pkg-config
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install SCons
+        run: python -m pip install --upgrade scons
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
 
       - name: Install Android NDK
         run: |
           sdkmanager "ndk;28.1.13356709"
-          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/28.1.13356709" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
 
-      - name: Verify toolchain
+      - name: Build native library
         run: |
-          java -version
-          sdkmanager --version
-          test -f "$ANDROID_NDK_ROOT/ndk-build"
-          test -d "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          scons platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7
 
-      - name: Clone godot-cpp
-        run: |
-          git clone --depth 1 \
-            --branch 10.0.0-stable \
-            https://github.com/godotengine/godot-cpp.git \
-            godot-cpp
-
-          test -f godot-cpp/SConstruct
-
-      - name: Build GDExtension
-        run: |
-          scons platform=android \
-            target=${{ matrix.target }} \
-            arch=${{ matrix.arch }} \
-            api_version=4.7
-
-      - name: Upload compiled binaries
+      - name: Verify and upload ABI library
         uses: actions/upload-artifact@v4
         with:
-          name: notifications-${{ matrix.arch }}-${{ matrix.target }}
-          path: addons/notifications/bin/*.so
+          name: notifications-${{ matrix.gdext_arch }}
+          path: addons/notifications/bin/android/${{ matrix.gdext_arch }}/libgodot_notifications.so
           if-no-files-found: error
 
   package:
-    needs: build
+    name: Package Android addon
+    needs: build-android
     runs-on: ubuntu-22.04
-
     steps:
-      - name: Checkout project
+      - name: Checkout addon metadata
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
-      - name: Install Android build packages
-        run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Build Android plugin AAR
-        working-directory: android/plugin
-        run: gradle :plugin:assembleRelease --no-daemon
-
-      - name: Include Android plugin AAR
-        run: |
-          mkdir -p addons/notifications/android
-          cp android/plugin/plugin/build/outputs/aar/plugin-release.aar \
-            addons/notifications/android/godot-notifications.aar
-
-      - name: Download all compiled binaries
+      - name: Download all ABI libraries
         uses: actions/download-artifact@v4
         with:
           pattern: notifications-*
-          path: compiled
-          merge-multiple: true
+          path: package/addons/notifications/bin/android
+          merge-multiple: false
 
-      - name: Assemble addon
+      - name: Arrange binaries and package addon
         run: |
-          mkdir -p addons/notifications/bin
-          cp compiled/*.so addons/notifications/bin/
+          mkdir -p package/addons/notifications
+          for abi in arm64 arm32 x86_64 x86; do
+            mkdir -p "package/addons/notifications/bin/android/$abi"
+            if [ -f "package/addons/notifications/bin/android/notifications-$abi/libgodot_notifications.so" ]; then
+              mv "package/addons/notifications/bin/android/notifications-$abi/libgodot_notifications.so" \
+                 "package/addons/notifications/bin/android/$abi/libgodot_notifications.so"
+              rmdir "package/addons/notifications/bin/android/notifications-$abi"
+            fi
+          done
+          cp addons/notifications/notifications.gdextension package/addons/notifications/
+          cp addons/notifications/README.md package/addons/notifications/
+          (cd package && zip -r ../GodotNotifications-Android-Addon.zip addons/notifications)
+          find package/addons/notifications -type f -print
 
-          echo "Packaged binaries:"
-          ls -lh addons/notifications/bin/
-
-      - name: Create addon ZIP
-        run: |
-          zip -r GodotNotifications-addon.zip addons/notifications
-
-      - name: Upload final addon
+      - name: Upload complete Android addon
         uses: actions/upload-artifact@v4
         with:
           name: GodotNotifications-Android-Addon
-          path: GodotNotifications-addon.zip
+          path: GodotNotifications-Android-Addon.zip
           if-no-files-found: error
           retention-days: 30
