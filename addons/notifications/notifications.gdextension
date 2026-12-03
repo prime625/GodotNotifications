@@ -1,15 +1,17 @@
 [configuration]
 entry_symbol = "notifications_library_init"
 compatibility_minimum = "4.7"
+reloadable = false
 
 [libraries]
-windows.debug.x86_64 = "res://addons/notifications/bin/libgodot_notifications.windows.template_debug.x86_64.dll"
-windows.release.x86_64 = "res://addons/notifications/bin/libgodot_notifications.windows.template_release.x86_64.dll"
-linux.debug.x86_64 = "res://addons/notifications/bin/libgodot_notifications.linux.template_debug.x86_64.so"
-linux.release.x86_64 = "res://addons/notifications/bin/libgodot_notifications.linux.template_release.x86_64.so"
-android.debug.arm64 = "res://addons/notifications/bin/libgodot_notifications.android.template_debug.arm64.so"
-android.release.arm64 = "res://addons/notifications/bin/libgodot_notifications.android.template_release.arm64.so"
-android.debug.x86_64 = "res://addons/notifications/bin/libgodot_notifications.android.template_debug.x86_64.so"
-android.release.x86_64 = "res://addons/notifications/bin/libgodot_notifications.android.template_release.x86_64.so"
-ios.debug = "res://addons/notifications/bin/libgodot_notifications.ios.template_debug.arm64"
-ios.release = "res://addons/notifications/bin/libgodot_notifications.ios.template_release.arm64"
+android.debug.arm64 = "res://addons/notifications/bin/android/arm64/libgodot_notifications.so"
+android.release.arm64 = "res://addons/notifications/bin/android/arm64/libgodot_notifications.so"
+
+android.debug.arm32 = "res://addons/notifications/bin/android/arm32/libgodot_notifications.so"
+android.release.arm32 = "res://addons/notifications/bin/android/arm32/libgodot_notifications.so"
+
+android.debug.x86_64 = "res://addons/notifications/bin/android/x86_64/libgodot_notifications.so"
+android.release.x86_64 = "res://addons/notifications/bin/android/x86_64/libgodot_notifications.so"
+
+android.debug.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
+android.release.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
