@@ -1,69 +1,81 @@
 # GodotNotifications
 
-Cross-platform notifications for Godot 4.7.2.
+A native Android notification GDExtension for Godot 4.7.x.
 
-## Current stage
+## Architecture
 
-This is the initial project scaffold. The intended public API is a C++ GDExtension (`Notifications`) with platform backends:
-- Android: native `.so` GDExtension + a small Godot Android v2 Java plugin (AAR) for Android lifecycle/notification integration.
-- iOS: Objective-C++ backend packaged as a Godot iOS plugin (`.a` / `.xcframework`).
+- C++ GDExtension (`.so`) with no Android v2 plugin.
+- No AAR, Java plugin module, custom Gradle plugin, or custom Android build template.
+- Android framework calls are made through Godot's built-in `JavaClassWrapper` and `AndroidRuntime` singletons, following the approach used by GodotGalleryBridge.
+- Android native libraries are built in GitHub Actions for ARM64, ARM32, x86_64, and x86.
 
-The Android AAR is deliberately isolated. Most feature/API work should happen in C++ and GDScript. The Java bridge should remain small and change infrequently.
+## Current implementation
 
-## Important Android build reality
+Implemented in this version:
+- Check whether the Android Java bridge is available.
+- Request `POST_NOTIFICATIONS` permission using Godot's `OS.request_permission`.
+- Create notification channels.
+- Post an immediate local notification.
+- Cancel a notification by its string ID.
+- Cancel all notifications.
 
-Godot's supported Android v2 plugin system requires Gradle and an AAR. The plugin is the bridge that lets Godot load the extension and receive Android lifecycle callbacks. It is not possible to package a robust `BroadcastReceiver`/background notification-action integration as a plain standalone `.so` alone.
+Not implemented yet:
+- Durable scheduled notifications (including delivery after the app process is killed).
+- Notification tap/open callbacks and action buttons.
+- iOS backend.
 
-To reduce rebuild friction:
-1. Keep Java changes rare and backend-only.
-2. Iterate on shared API and logic in C++.
-3. Build Android `.so` files in GitHub Actions.
-4. Build the AAR only when Java/manifest/plugin packaging changes, or when bundling a new native library set into it.
-5. Later we can split the Java bridge AAR from native library artifacts if the final Godot packaging path supports it cleanly.
+The `schedule()` method currently returns `false` and warns that scheduling is not implemented. It does not pretend to schedule a notification.
 
-A Godot Android v2 plugin requires **Use Gradle Build** for Android export. This is a Godot platform requirement, not a project-specific preference.
-
-## Repository layout
-
-```text
-GodotNotifications/
-├── src/core/                 # Shared C++ GDExtension API
-├── src/platforms/android/    # Android backend boundary
-├── src/platforms/ios/        # iOS backend boundary
-├── android/plugin/           # Minimal Android v2 plugin module
-├── addons/notifications/     # Godot addon and extension descriptor
-├── demo/                     # Minimal Godot test project
-└── .github/workflows/        # CI builds
-```
-
-## Planned API
+## GDScript example
 
 ```gdscript
-var notifications := Notifications.new()
-notifications.permission_result.connect(_on_permission_result)
-notifications.notification_opened.connect(_on_notification_opened)
+extends Node
 
-notifications.request_permission()
+var notifications: Notifications
 
-notifications.send({
-    "id": "sermon_001",
-    "title": "New Sermon Available",
-    "body": "Your Sunday sermon is ready.",
-    "channel": "sermons",
-    "sound": true,
-    "badge": 1
-})
+func _ready() -> void:
+    notifications = Notifications.new()
+    notifications.permission_result.connect(_on_permission_result)
 
-notifications.schedule({
-    "id": "daily_devotion",
-    "title": "Time with God ❤️",
-    "body": "Your daily devotion is waiting.",
-    "hour": 6,
-    "minute": 30,
-    "repeat": "daily"
-})
+    print("Available: ", notifications.is_available())
+    print("Platform: ", notifications.get_platform_name())
+
+    notifications.request_permission()
+
+func _on_permission_result(granted: bool) -> void:
+    print("Notification permission: ", granted)
+
+    if not granted:
+        return
+
+    var sent := notifications.send({
+        "id": "daily_devotion",
+        "title": "Time with God",
+        "body": "Your daily devotion is waiting.",
+        "channel": "devotions",
+        "channel_name": "Devotions",
+        "sound": true
+    })
+
+    print("Notification sent: ", sent)
 ```
 
-## Build status
+## Android permission
 
-The first commit is an architectural scaffold, not a release-ready notification implementation. The next stage is to wire the Android plugin callbacks and implement Android local notifications, channels, scheduling, and cancellation, then add iOS.
+Android 13 (API 33) and newer require the `POST_NOTIFICATIONS` runtime permission. The exported app manifest must declare `android.permission.POST_NOTIFICATIONS` as well.
+
+Add that permission to the Android export preset / manifest if your Godot template does not already include it. The extension itself does not modify the Android manifest because it is a standalone `.so` addon.
+
+Android notification channels are created automatically on the first send. Android 8.0 (API 26) or newer is required by this initial backend.
+
+## Build
+
+Open GitHub Actions and run **Build Android GDExtension (All ABIs)**.
+
+Download the `GodotNotifications-Android-Addon` artifact, extract it, and copy `addons/notifications` into your project.
+
+The `.gdextension` file maps debug and release Android exports to the same ABI-specific prebuilt `.so`, as in GodotGalleryBridge.
+
+## Compatibility
+
+Targets Godot 4.7.x and `godot-cpp` 10.0.0-stable / API 4.7. Keep those versions aligned.
