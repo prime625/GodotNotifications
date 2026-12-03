@@ -2,32 +2,21 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/object.hpp>
-#include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 using namespace godot;
 
 namespace {
 
-// JavaObject and JavaClass instances are RefCounted. Do not keep only a raw
-// Object* obtained from a temporary Variant: when that Variant is destroyed,
-// the Java wrapper can be released and the raw pointer becomes invalid.
-Ref<RefCounted> as_ref_counted(const Variant &p_value) {
+// Keep every Java object returned by JavaClassWrapper/AndroidRuntime in a
+// Variant for as long as it is used. A Variant owns the JavaObject reference;
+// returning only a raw Object* from a temporary Variant would not be safe.
+Object *variant_object(const Variant &p_value) {
     if (p_value.get_type() != Variant::OBJECT) {
-        return Ref<RefCounted>();
+        return nullptr;
     }
-
     Object *object = p_value;
-    if (object == nullptr) {
-        return Ref<RefCounted>();
-    }
-
-    RefCounted *ref_counted = Object::cast_to<RefCounted>(object);
-    if (ref_counted == nullptr) {
-        return Ref<RefCounted>();
-    }
-
-    return Ref<RefCounted>(ref_counted);
+    return object;
 }
 
 String java_exception(Object *p_wrapper) {
@@ -36,8 +25,8 @@ String java_exception(Object *p_wrapper) {
     }
 
     Variant exception_value = p_wrapper->call("get_exception");
-    Ref<RefCounted> exception_object = as_ref_counted(exception_value);
-    if (exception_object.is_null()) {
+    Object *exception_object = variant_object(exception_value);
+    if (exception_object == nullptr) {
         return "";
     }
 
@@ -45,12 +34,12 @@ String java_exception(Object *p_wrapper) {
     return message.get_type() == Variant::NIL ? exception_value.stringify() : message.stringify();
 }
 
-Ref<RefCounted> get_android_context(Object **r_wrapper, String *r_error) {
+bool get_android_context(Object **r_wrapper, Variant *r_context, String *r_error) {
     Engine *engine = Engine::get_singleton();
     if (engine == nullptr || !engine->has_singleton("JavaClassWrapper") ||
             !engine->has_singleton("AndroidRuntime")) {
         *r_error = "Godot Android JavaClassWrapper or AndroidRuntime singleton is unavailable.";
-        return Ref<RefCounted>();
+        return false;
     }
 
     Object *wrapper = engine->get_singleton("JavaClassWrapper");
@@ -60,26 +49,33 @@ Ref<RefCounted> get_android_context(Object **r_wrapper, String *r_error) {
     *r_error = java_exception(wrapper);
     if (!r_error->is_empty()) {
         *r_error = String("Could not obtain Android ApplicationContext: ") + *r_error;
-        return Ref<RefCounted>();
+        return false;
     }
 
-    Ref<RefCounted> context = as_ref_counted(context_value);
-    if (context.is_null()) {
-        *r_error = String("AndroidRuntime.getApplicationContext() did not return a RefCounted Java object (Variant type: ") +
+    if (variant_object(context_value) == nullptr) {
+        *r_error = String("AndroidRuntime.getApplicationContext() returned no Java object (Variant type: ") +
                 itos(context_value.get_type()) + ").";
-        return Ref<RefCounted>();
+        return false;
     }
 
+    // Copy the owning Variant to the caller so the JavaObject remains alive.
+    *r_context = context_value;
     *r_wrapper = wrapper;
-    return context;
+    return true;
 }
 
-bool create_channel(Object *p_wrapper, const Ref<RefCounted> &p_context,
+bool create_channel(Object *p_wrapper, const Variant &p_context,
         const String &p_channel_id, const String &p_channel_name, String *r_error) {
-    Variant manager_value = p_context->call("getSystemService", String("notification"));
+    Object *context_object = variant_object(p_context);
+    if (context_object == nullptr) {
+        *r_error = "ApplicationContext is no longer valid.";
+        return false;
+    }
+
+    Variant manager_value = context_object->call("getSystemService", String("notification"));
     *r_error = java_exception(p_wrapper);
-    Ref<RefCounted> manager = as_ref_counted(manager_value);
-    if (!r_error->is_empty() || manager.is_null()) {
+    Object *manager = variant_object(manager_value);
+    if (!r_error->is_empty() || manager == nullptr) {
         if (r_error->is_empty()) {
             *r_error = String("Android NotificationManager is unavailable (returned Variant type: ") +
                     itos(manager_value.get_type()) + ").";
@@ -89,8 +85,8 @@ bool create_channel(Object *p_wrapper, const Ref<RefCounted> &p_context,
 
     Variant channel_class_value = p_wrapper->call("wrap", String("android.app.NotificationChannel"));
     *r_error = java_exception(p_wrapper);
-    Ref<RefCounted> channel_class = as_ref_counted(channel_class_value);
-    if (!r_error->is_empty() || channel_class.is_null()) {
+    Object *channel_class = variant_object(channel_class_value);
+    if (!r_error->is_empty() || channel_class == nullptr) {
         if (r_error->is_empty()) {
             *r_error = "Could not access android.app.NotificationChannel.";
         }
@@ -100,8 +96,8 @@ bool create_channel(Object *p_wrapper, const Ref<RefCounted> &p_context,
     // NotificationManager.IMPORTANCE_DEFAULT = 3.
     Variant channel_value = channel_class->call("NotificationChannel", p_channel_id, p_channel_name, 3);
     *r_error = java_exception(p_wrapper);
-    Ref<RefCounted> channel = as_ref_counted(channel_value);
-    if (!r_error->is_empty() || channel.is_null()) {
+    Object *channel = variant_object(channel_value);
+    if (!r_error->is_empty() || channel == nullptr) {
         if (r_error->is_empty()) {
             *r_error = "Could not create the Android notification channel.";
         }
@@ -151,8 +147,8 @@ bool android_notifications_send(const Dictionary &p_notification) {
 #else
     String error;
     Object *wrapper = nullptr;
-    Ref<RefCounted> context = get_android_context(&wrapper, &error);
-    if (context.is_null()) {
+    Variant context_value;
+    if (!get_android_context(&wrapper, &context_value, &error)) {
         UtilityFunctions::push_error(String("GodotNotifications: ") + error);
         return false;
     }
@@ -171,15 +167,16 @@ bool android_notifications_send(const Dictionary &p_notification) {
         channel_name = channel_id;
     }
 
-    if (!create_channel(wrapper, context, channel_id, channel_name, &error)) {
+    if (!create_channel(wrapper, context_value, channel_id, channel_name, &error)) {
         UtilityFunctions::push_error(String("GodotNotifications: ") + error);
         return false;
     }
 
+    Object *context = variant_object(context_value);
     Variant manager_value = context->call("getSystemService", String("notification"));
     error = java_exception(wrapper);
-    Ref<RefCounted> manager = as_ref_counted(manager_value);
-    if (!error.is_empty() || manager.is_null()) {
+    Object *manager = variant_object(manager_value);
+    if (!error.is_empty() || manager == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
                 ? String("GodotNotifications: NotificationManager is unavailable (returned Variant type: ") +
                         itos(manager_value.get_type()) + ")."
@@ -189,26 +186,27 @@ bool android_notifications_send(const Dictionary &p_notification) {
 
     Variant builder_class_value = wrapper->call("wrap", String("android.app.Notification$Builder"));
     error = java_exception(wrapper);
-    Ref<RefCounted> builder_class = as_ref_counted(builder_class_value);
-    if (!error.is_empty() || builder_class.is_null()) {
+    Object *builder_class = variant_object(builder_class_value);
+    if (!error.is_empty() || builder_class == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
                 ? "GodotNotifications: Notification.Builder is unavailable."
                 : String("GodotNotifications: ") + error);
         return false;
     }
 
-    // The channel-aware constructor requires Android 8.0 (API 26+) or newer.
-    Variant builder_value = builder_class->call("Notification$Builder", context, channel_id);
+    // Godot's JavaClassWrapper exposes this nested-class constructor under the
+    // exact method name reported by get_java_method_list(): Notification$Builder.
+    Variant builder_value = builder_class->call("Notification$Builder", context_value, channel_id);
     error = java_exception(wrapper);
-    Ref<RefCounted> builder = as_ref_counted(builder_value);
-    if (!error.is_empty() || builder.is_null()) {
+    Object *builder = variant_object(builder_value);
+    if (!error.is_empty() || builder == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
-                ? "GodotNotifications: Could not create Notification.Builder (Android 8.0+ required)."
+                ? String("GodotNotifications: Notification$Builder constructor returned no Java object (Variant type: ") +
+                        itos(builder_value.get_type()) + ")."
                 : String("GodotNotifications: Could not create Notification.Builder: ") + error);
         return false;
     }
 
-    // Android's built-in status notification icon.
     builder->call("setSmallIcon", 17301651);
     error = java_exception(wrapper);
     if (!error.is_empty()) {
@@ -249,10 +247,10 @@ bool android_notifications_send(const Dictionary &p_notification) {
 
     Variant notification_value = builder->call("build");
     error = java_exception(wrapper);
-    Ref<RefCounted> notification_object = as_ref_counted(notification_value);
-    if (!error.is_empty() || notification_object.is_null()) {
+    Object *notification_object = variant_object(notification_value);
+    if (!error.is_empty() || notification_object == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
-                ? "GodotNotifications: Notification.Builder.build() returned null."
+                ? "GodotNotifications: Notification.Builder.build() returned no Java object."
                 : String("GodotNotifications: Could not build notification: ") + error);
         return false;
     }
@@ -275,16 +273,17 @@ bool android_notifications_cancel(const String &p_id) {
 #else
     String error;
     Object *wrapper = nullptr;
-    Ref<RefCounted> context = get_android_context(&wrapper, &error);
-    if (context.is_null()) {
+    Variant context_value;
+    if (!get_android_context(&wrapper, &context_value, &error)) {
         UtilityFunctions::push_error(String("GodotNotifications: ") + error);
         return false;
     }
 
+    Object *context = variant_object(context_value);
     Variant manager_value = context->call("getSystemService", String("notification"));
     error = java_exception(wrapper);
-    Ref<RefCounted> manager = as_ref_counted(manager_value);
-    if (!error.is_empty() || manager.is_null()) {
+    Object *manager = variant_object(manager_value);
+    if (!error.is_empty() || manager == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
                 ? String("GodotNotifications: NotificationManager is unavailable (returned Variant type: ") +
                         itos(manager_value.get_type()) + ")."
@@ -307,16 +306,17 @@ void android_notifications_cancel_all() {
 #ifdef ANDROID_ENABLED
     String error;
     Object *wrapper = nullptr;
-    Ref<RefCounted> context = get_android_context(&wrapper, &error);
-    if (context.is_null()) {
+    Variant context_value;
+    if (!get_android_context(&wrapper, &context_value, &error)) {
         UtilityFunctions::push_error(String("GodotNotifications: ") + error);
         return;
     }
 
+    Object *context = variant_object(context_value);
     Variant manager_value = context->call("getSystemService", String("notification"));
     error = java_exception(wrapper);
-    Ref<RefCounted> manager = as_ref_counted(manager_value);
-    if (!error.is_empty() || manager.is_null()) {
+    Object *manager = variant_object(manager_value);
+    if (!error.is_empty() || manager == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
                 ? String("GodotNotifications: NotificationManager is unavailable (returned Variant type: ") +
                         itos(manager_value.get_type()) + ")."
