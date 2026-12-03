@@ -1,5 +1,9 @@
 #include "notifications.h"
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/main_loop.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 using namespace godot;
@@ -13,6 +17,8 @@ void Notifications::_bind_methods() {
     ClassDB::bind_method(D_METHOD("cancel", "id"), &Notifications::cancel);
     ClassDB::bind_method(D_METHOD("cancel_all"), &Notifications::cancel_all);
     ClassDB::bind_method(D_METHOD("get_pending"), &Notifications::get_pending);
+
+    ClassDB::bind_method(D_METHOD("_on_permission_request_result", "permission", "granted"), &Notifications::_on_permission_request_result);
 
     ADD_SIGNAL(MethodInfo("permission_result", PropertyInfo(Variant::BOOL, "granted")));
     ADD_SIGNAL(MethodInfo("notification_received", PropertyInfo(Variant::DICTIONARY, "data")));
@@ -42,8 +48,30 @@ String Notifications::get_platform_name() const {
 }
 
 void Notifications::request_permission() {
-    // Implemented by the platform bridge in the next stage.
+#ifdef ANDROID_ENABLED
+    const String permission = "android.permission.POST_NOTIFICATIONS";
+    Object *main_loop = Engine::get_singleton()->get_main_loop();
+    const Callable callback = Callable(this, "_on_permission_request_result");
+
+    if (main_loop != nullptr && !main_loop->is_connected("on_request_permissions_result", callback)) {
+        main_loop->connect("on_request_permissions_result", callback);
+    }
+
+    // Godot returns true immediately when the permission is already granted.
+    // Otherwise, the result arrives asynchronously through MainLoop's signal.
+    const bool already_granted = OS::get_singleton()->request_permission(permission);
+    if (already_granted) {
+        _emit_permission_result(true);
+    }
+#else
     _emit_permission_result(false);
+#endif
+}
+
+void Notifications::_on_permission_request_result(const String &p_permission, bool p_granted) {
+    if (p_permission == "android.permission.POST_NOTIFICATIONS") {
+        _emit_permission_result(p_granted);
+    }
 }
 
 bool Notifications::send(const Dictionary &p_notification) {
