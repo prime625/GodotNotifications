@@ -4,6 +4,8 @@
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <cstdint>
+
 using namespace godot;
 
 namespace {
@@ -158,7 +160,16 @@ bool android_notifications_send(const Dictionary &p_notification) {
     String channel_id = String(p_notification.get("channel", "general"));
     String channel_name = String(p_notification.get("channel_name", channel_id));
     String id_string = String(p_notification.get("id", "notification"));
+    String big_text = String(p_notification.get("big_text", ""));
+    String subtext = String(p_notification.get("subtext", ""));
+    String category = String(p_notification.get("category", ""));
+    String summary_text = String(p_notification.get("summary_text", ""));
     bool sound = bool(p_notification.get("sound", true));
+    bool auto_cancel = bool(p_notification.get("auto_cancel", true));
+    bool show_when = bool(p_notification.get("show_when", true));
+    int priority = int(p_notification.get("priority", 0));
+    if (priority < -2) priority = -2;
+    if (priority > 2) priority = 2;
 
     if (channel_id.is_empty()) {
         channel_id = "general";
@@ -228,11 +239,113 @@ bool android_notifications_send(const Dictionary &p_notification) {
         return false;
     }
 
-    builder->call("setAutoCancel", true);
+    builder->call("setAutoCancel", auto_cancel);
     error = java_exception(wrapper);
     if (!error.is_empty()) {
         UtilityFunctions::push_error(String("GodotNotifications: setAutoCancel failed: ") + error);
         return false;
+    }
+
+    builder->call("setShowWhen", show_when);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        UtilityFunctions::push_error(String("GodotNotifications: setShowWhen failed: ") + error);
+        return false;
+    }
+
+    // Android Notification priority: MIN=-2, LOW=-1, DEFAULT=0, HIGH=1, MAX=2.
+    builder->call("setPriority", priority);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        UtilityFunctions::push_error(String("GodotNotifications: setPriority failed: ") + error);
+        return false;
+    }
+
+    if (!subtext.is_empty()) {
+        builder->call("setSubText", subtext);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: setSubText failed: ") + error);
+            return false;
+        }
+    }
+
+    if (!category.is_empty()) {
+        builder->call("setCategory", category);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: setCategory failed: ") + error);
+            return false;
+        }
+    }
+
+    // Accept either RGB (0xRRGGBB) or ARGB (0xAARRGGBB) values.
+    if (p_notification.has("color")) {
+        int64_t color_value = int64_t(p_notification.get("color", 0));
+        if (color_value >= 0 && color_value <= 0xFFFFFF) {
+            color_value |= 0xFF000000LL;
+        }
+        builder->call("setColor", int32_t(color_value));
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: setColor failed: ") + error);
+            return false;
+        }
+    }
+
+    // Use Android's native BigTextStyle so long content expands in the shade.
+    if (!big_text.is_empty()) {
+        Variant style_class_value = wrapper->call("wrap", String("android.app.Notification$BigTextStyle"));
+        error = java_exception(wrapper);
+        Object *style_class = variant_object(style_class_value);
+        if (!error.is_empty() || style_class == nullptr) {
+            UtilityFunctions::push_error(error.is_empty()
+                    ? "GodotNotifications: Notification.BigTextStyle is unavailable."
+                    : String("GodotNotifications: Could not access Notification.BigTextStyle: ") + error);
+            return false;
+        }
+
+        // JavaClassWrapper exposes nested-class constructors using the full
+        // nested name, just like Notification$Builder.
+        Variant style_value = style_class->call("Notification$BigTextStyle");
+        error = java_exception(wrapper);
+        Object *style = variant_object(style_value);
+        if (!error.is_empty() || style == nullptr) {
+            UtilityFunctions::push_error(error.is_empty()
+                    ? "GodotNotifications: Notification$BigTextStyle constructor returned no Java object."
+                    : String("GodotNotifications: Could not create BigTextStyle: ") + error);
+            return false;
+        }
+
+        style->call("bigText", big_text);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: BigTextStyle.bigText failed: ") + error);
+            return false;
+        }
+
+        style->call("setBigContentTitle", title);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: BigTextStyle.setBigContentTitle failed: ") + error);
+            return false;
+        }
+
+        if (!summary_text.is_empty()) {
+            style->call("setSummaryText", summary_text);
+            error = java_exception(wrapper);
+            if (!error.is_empty()) {
+                UtilityFunctions::push_error(String("GodotNotifications: BigTextStyle.setSummaryText failed: ") + error);
+                return false;
+            }
+        }
+
+        builder->call("setStyle", style_value);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: Notification.Builder.setStyle failed: ") + error);
+            return false;
+        }
     }
 
     if (sound) {
