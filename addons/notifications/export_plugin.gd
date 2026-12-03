@@ -23,5 +23,9 @@ class _NotificationsAndroidExport extends EditorExportPlugin:
             return PackedStringArray([aar])
         return PackedStringArray()
 
+    func _get_android_manifest_element_contents(platform: EditorExportPlatform, debug: bool) -> String:
+        # Android 13+ requires runtime permission before posting notifications.
+        return '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+
     func _get_android_manifest_application_element_contents(platform: EditorExportPlatform, debug: bool) -> String:
         return ""
