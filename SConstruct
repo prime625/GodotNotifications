@@ -3,25 +3,17 @@
 import os
 import sys
 
-from SCons.Script import (
-    Environment,
-    Default,
-    Glob,
-    SConscript
-)
+from SCons.Script import Environment, Default, Glob, SConscript
 
-# Verify godot-cpp exists.
 if not os.path.isfile("godot-cpp/SConstruct"):
     print("ERROR: godot-cpp/SConstruct was not found!")
     print("Current directory:", os.getcwd())
     print("Directory contents:", os.listdir("."))
     sys.exit(1)
 
-# Create build environment.
 local_env = Environment()
 env = local_env.Clone()
 
-# Load godot-cpp bindings.
 env = SConscript(
     "godot-cpp/SConstruct",
     {
@@ -30,7 +22,6 @@ env = SConscript(
     }
 )
 
-# Include directories.
 env.Append(
     CPPPATH=[
         "src",
@@ -40,30 +31,27 @@ env.Append(
     ]
 )
 
-# Collect shared sources.
 sources = Glob("src/core/*.cpp")
-sources += Glob("src/platforms/common/*.cpp")
 
 if env["platform"] == "android":
     sources += Glob("src/platforms/android/*.cpp")
-
 elif env["platform"] == "ios":
     sources += Glob("src/platforms/ios/*.mm")
 
-# Output directory.
-target_dir = "addons/notifications/bin"
-os.makedirs(target_dir, exist_ok=True)
+if env["platform"] == "android":
+    abi = {"x86_32": "x86"}.get(env["arch"], env["arch"])
+    target_dir = os.path.join("addons", "notifications", "bin", "android", abi)
+    os.makedirs(target_dir, exist_ok=True)
+    target = os.path.join(target_dir, "libgodot_notifications.so")
+else:
+    target_dir = os.path.join("addons", "notifications", "bin")
+    os.makedirs(target_dir, exist_ok=True)
+    target = (
+        target_dir
+        + "/libgodot_notifications"
+        + env["suffix"]
+        + env["SHLIBSUFFIX"]
+    )
 
-target = (
-    target_dir
-    + "/libgodot_notifications"
-    + env["suffix"]
-    + env["SHLIBSUFFIX"]
-)
-
-library = env.SharedLibrary(
-    target=target,
-    source=sources
-)
-
+library = env.SharedLibrary(target=target, source=sources)
 Default(library)
