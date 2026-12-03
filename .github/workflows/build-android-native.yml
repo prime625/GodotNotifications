@@ -19,9 +19,8 @@ jobs:
         target: [template_debug, template_release]
 
     steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - name: Checkout project
+        uses: actions/checkout@v4
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -49,17 +48,19 @@ jobs:
         run: |
           java -version
           sdkmanager --version
-          echo "$ANDROID_NDK_ROOT"
           test -f "$ANDROID_NDK_ROOT/ndk-build"
 
-      - name: Build
+      # Required by SConstruct
+      - name: Clone godot-cpp
         run: |
-          scons platform=android \
-            target=${{ matrix.target }} \
-            arch=${{ matrix.arch }} \
-            api_version=4.7
+          git clone --depth 1 \
+            --branch 10.0.0-stable \
+            https://github.com/godotengine/godot-cpp.git \
+            godot-cpp
 
-      - name: Build
+          test -f godot-cpp/SConstruct
+
+      - name: Build GDExtension
         run: |
           scons platform=android \
             target=${{ matrix.target }} \
