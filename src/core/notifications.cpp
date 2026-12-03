@@ -4,6 +4,7 @@
 #include <godot_cpp/classes/main_loop.hpp>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/os.hpp>
+#include "../platforms/android/notifications_android.h"
 #include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -30,9 +31,9 @@ void Notifications::_bind_methods() {
 
 bool Notifications::is_available() const {
 #ifdef ANDROID_ENABLED
-    return true;
+    return android_notifications_is_available();
 #elif defined(IOS_ENABLED)
-    return true;
+    return false;
 #else
     return false;
 #endif
@@ -77,36 +78,10 @@ void Notifications::_on_permission_request_result(const String &p_permission, bo
 
 bool Notifications::send(const Dictionary &p_notification) {
 #ifdef ANDROID_ENABLED
-    Engine *engine = Engine::get_singleton();
-    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) {
-        UtilityFunctions::push_warning(
-            "GodotNotifications: Android Java plugin singleton was not registered. "
-            "Check that the GodotNotifications editor plugin is enabled, the AAR is included "
-            "in the Gradle export, and the exported APK was rebuilt and reinstalled."
-        );
-        return false;
-    }
-
-    Object *plugin = engine->get_singleton("GodotNotifications");
-    if (plugin == nullptr) {
-        UtilityFunctions::push_warning("GodotNotifications: Java plugin singleton lookup failed.");
-        return false;
-    }
-
-    const String title = String(p_notification.get("title", "Notification"));
-    const String body = String(p_notification.get("body", ""));
-    const String channel = String(p_notification.get("channel", "general"));
-    const String id = String(p_notification.get("id", "notification"));
-
-    // Android notification IDs are integers. Hash the caller's stable string ID.
-    int notification_id = static_cast<int>(id.hash() & 0x7fffffff);
-    if (notification_id == 0) notification_id = 1;
-
-    Variant result = plugin->call("showBasicNotification", title, body, notification_id, channel);
-    return result.get_type() == Variant::BOOL && static_cast<bool>(result);
+    return android_notifications_send(p_notification);
 #else
     (void)p_notification;
-    UtilityFunctions::push_warning("GodotNotifications: send() is currently implemented for Android only.");
+    UtilityFunctions::push_warning("GodotNotifications: native notifications are currently implemented for Android only.");
     return false;
 #endif
 }
@@ -117,11 +92,19 @@ bool Notifications::schedule(const Dictionary &p_notification) {
 }
 
 bool Notifications::cancel(const String &p_id) {
+#ifdef ANDROID_ENABLED
+    return android_notifications_cancel(p_id);
+#else
     (void)p_id;
     return false;
+#endif
 }
 
-void Notifications::cancel_all() {}
+void Notifications::cancel_all() {
+#ifdef ANDROID_ENABLED
+    android_notifications_cancel_all();
+#endif
+}
 
 Array Notifications::get_pending() const {
     return Array();
