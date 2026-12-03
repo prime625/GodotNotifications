@@ -25,6 +25,7 @@ public:
 
     // Backend callbacks are surfaced as signals in the shared API.
     void _emit_permission_result(bool p_granted);
+    void _on_permission_request_result(const String &p_permission, bool p_granted);
     void _emit_notification_opened(const Dictionary &p_data);
     void _emit_notification_action(const String &p_id, const String &p_action, const String &p_text);
 };
