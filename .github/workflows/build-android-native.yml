@@ -40,17 +40,19 @@ jobs:
 
       - name: Install Android NDK
         run: |
-          sdkmanager "ndk;27.2.12479018"
-          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sdkmanager "ndk;28.1.13356709"
+
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.1.13356709" >> "$GITHUB_ENV"
 
       - name: Verify toolchain
         run: |
           java -version
           sdkmanager --version
+          echo "NDK: $ANDROID_NDK_ROOT"
           test -f "$ANDROID_NDK_ROOT/ndk-build"
+          test -d "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
 
-      # Required by SConstruct
       - name: Clone godot-cpp
         run: |
           git clone --depth 1 \
