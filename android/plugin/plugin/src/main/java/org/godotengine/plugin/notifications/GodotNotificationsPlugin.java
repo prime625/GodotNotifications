@@ -11,8 +11,8 @@ import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.GodotPlugin;
 import org.godotengine.godot.plugin.UsedByGodot;
 
-import java.util.Collections;
-import java.util.Set;
+import java.util.Arrays;
+import java.util.List;
 
 public class GodotNotificationsPlugin extends GodotPlugin {
     private static final String DEFAULT_CHANNEL = "general";
@@ -28,7 +28,11 @@ public class GodotNotificationsPlugin extends GodotPlugin {
 
     @Override
     public List<String> getPluginMethods() {
-        return Collections.emptySet();
+        return Arrays.asList(
+            "isAvailable",
+            "createChannel",
+            "showBasicNotification"
+        );
     }
 
     @UsedByGodot
