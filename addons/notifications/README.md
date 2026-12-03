@@ -1,7 +1,9 @@
-# Addon installation
+# GodotNotifications addon
 
-Copy this folder into `res://addons/notifications/`.
+Copy this folder to `res://addons/notifications/`.
 
-Enable **GodotNotifications** under Project > Project Settings > Plugins.
+This addon is a standalone C++ GDExtension. It does not use an AAR, Android v2 plugin, or custom Gradle build.
 
-The initial API scaffold is not yet a functional notification backend. Android AAR packaging and native backend implementation are next.
+After GitHub Actions builds the binaries, the `bin/android/<abi>/` folder contains the precompiled `.so` files. The `.gdextension` descriptor loads the matching ABI automatically.
+
+See the repository README for the supported API and current limitations.
