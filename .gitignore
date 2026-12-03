@@ -1,0 +1,8 @@
+.godot/
+.gradle/
+build/
+android/plugin/build/
+android/plugin/.gradle/
+*.iml
+.idea/
+.DS_Store
