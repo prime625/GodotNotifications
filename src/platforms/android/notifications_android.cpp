@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <cstdint>
@@ -126,6 +127,76 @@ bool create_channel(Object *p_wrapper, const Variant &p_context,
 int notification_id_from_string(const String &p_id) {
     int id = static_cast<int>(p_id.hash() & 0x7fffffff);
     return id == 0 ? 1 : id;
+}
+
+// Build an immutable activity PendingIntent that reopens the Godot app and
+// carries a small action payload in its launch Intent. This keeps the addon
+// Java-free: no custom BroadcastReceiver or Android manifest entry is needed.
+bool create_action_pending_intent(Object *p_wrapper, const Variant &p_context,
+        const String &p_notification_id, const String &p_action_id,
+        int p_request_code, Variant *r_pending_intent, String *r_error) {
+    Object *context = variant_object(p_context);
+    if (context == nullptr) {
+        *r_error = "ApplicationContext is not valid while creating an action.";
+        return false;
+    }
+
+    Variant package_manager_value = context->call("getPackageManager");
+    *r_error = java_exception(p_wrapper);
+    Object *package_manager = variant_object(package_manager_value);
+    if (!r_error->is_empty() || package_manager == nullptr) {
+        if (r_error->is_empty()) *r_error = "Could not obtain Android PackageManager.";
+        return false;
+    }
+
+    Variant package_name_value = context->call("getPackageName");
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty() || package_name_value.get_type() != Variant::STRING) {
+        if (r_error->is_empty()) *r_error = "Could not obtain the application package name.";
+        return false;
+    }
+
+    Variant intent_value = package_manager->call("getLaunchIntentForPackage", String(package_name_value));
+    *r_error = java_exception(p_wrapper);
+    Object *intent = variant_object(intent_value);
+    if (!r_error->is_empty() || intent == nullptr) {
+        if (r_error->is_empty()) *r_error = "The application launch Intent is unavailable.";
+        return false;
+    }
+
+    // NEW_TASK | CLEAR_TOP | SINGLE_TOP. Android will bring the existing Godot
+    // activity forward where possible, rather than creating a stack of copies.
+    intent->call("addFlags", int32_t(0x34000000));
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty()) return false;
+
+    intent->call("putExtra", String("godot_notifications_notification_id"), p_notification_id);
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty()) return false;
+
+    intent->call("putExtra", String("godot_notifications_action_id"), p_action_id);
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty()) return false;
+
+    Variant pending_class_value = p_wrapper->call("wrap", String("android.app.PendingIntent"));
+    *r_error = java_exception(p_wrapper);
+    Object *pending_class = variant_object(pending_class_value);
+    if (!r_error->is_empty() || pending_class == nullptr) {
+        if (r_error->is_empty()) *r_error = "Could not access android.app.PendingIntent.";
+        return false;
+    }
+
+    // FLAG_UPDATE_CURRENT | FLAG_IMMUTABLE (required by Android 12+).
+    Variant pending_value = pending_class->call("getActivity", p_context,
+            p_request_code, intent_value, int32_t(0x0C000000));
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty() || variant_object(pending_value) == nullptr) {
+        if (r_error->is_empty()) *r_error = "PendingIntent.getActivity() returned no Java object.";
+        return false;
+    }
+
+    *r_pending_intent = pending_value;
+    return true;
 }
 
 } // namespace
@@ -358,6 +429,58 @@ bool android_notifications_send(const Dictionary &p_notification) {
         }
     }
 
+    // Tapping the notification itself opens the app and reports action="open".
+    Variant content_pending_intent;
+    if (!create_action_pending_intent(wrapper, context_value, id_string, "open",
+                notification_id_from_string(id_string + ":open"),
+                &content_pending_intent, &error)) {
+        UtilityFunctions::push_error(String("GodotNotifications: Could not create content PendingIntent: ") + error);
+        return false;
+    }
+    builder->call("setContentIntent", content_pending_intent);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        UtilityFunctions::push_error(String("GodotNotifications: setContentIntent failed: ") + error);
+        return false;
+    }
+
+    // Optional action buttons. Each action opens the Godot activity and makes
+    // its id available through Notifications.consume_action().
+    Array actions = p_notification.get("actions", Array());
+    for (int i = 0; i < actions.size(); ++i) {
+        if (actions[i].get_type() != Variant::DICTIONARY) {
+            UtilityFunctions::push_warning("GodotNotifications: Ignoring an action that is not a Dictionary.");
+            continue;
+        }
+
+        Dictionary action = actions[i];
+        String action_id = String(action.get("id", ""));
+        String action_title = String(action.get("title", ""));
+        if (action_id.is_empty() || action_title.is_empty()) {
+            UtilityFunctions::push_warning("GodotNotifications: Ignoring an action without both 'id' and 'title'.");
+            continue;
+        }
+
+        String request_key = id_string + ":" + action_id;
+        Variant action_pending_intent;
+        if (!create_action_pending_intent(wrapper, context_value, id_string, action_id,
+                    notification_id_from_string(request_key),
+                    &action_pending_intent, &error)) {
+            UtilityFunctions::push_error(String("GodotNotifications: Could not create action '") + action_id + "': " + error);
+            return false;
+        }
+
+        // Legacy addAction(int icon, CharSequence title, PendingIntent) remains
+        // available across the Android versions supported by this backend.
+        int icon = int(action.get("icon", 0));
+        builder->call("addAction", icon, action_title, action_pending_intent);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: Could not add action '") + action_id + "': " + error);
+            return false;
+        }
+    }
+
     Variant notification_value = builder->call("build");
     error = java_exception(wrapper);
     Object *notification_object = variant_object(notification_value);
@@ -376,6 +499,51 @@ bool android_notifications_send(const Dictionary &p_notification) {
     }
 
     return true;
+#endif
+}
+
+Dictionary android_notifications_consume_action() {
+    Dictionary result;
+#ifndef ANDROID_ENABLED
+    return result;
+#else
+    Engine *engine = Engine::get_singleton();
+    if (engine == nullptr || !engine->has_singleton("AndroidRuntime") ||
+            !engine->has_singleton("JavaClassWrapper")) {
+        return result;
+    }
+
+    Object *runtime = engine->get_singleton("AndroidRuntime");
+    Object *wrapper = engine->get_singleton("JavaClassWrapper");
+    Variant activity_value = runtime->call("getActivity");
+    if (!java_exception(wrapper).is_empty()) return result;
+    Object *activity = variant_object(activity_value);
+    if (activity == nullptr) return result;
+
+    Variant intent_value = activity->call("getIntent");
+    if (!java_exception(wrapper).is_empty()) return result;
+    Object *intent = variant_object(intent_value);
+    if (intent == nullptr) return result;
+
+    const String action_key = "godot_notifications_action_id";
+    const String notification_key = "godot_notifications_notification_id";
+    Variant has_action_value = intent->call("hasExtra", action_key);
+    if (!java_exception(wrapper).is_empty() || !bool(has_action_value)) return result;
+
+    Variant action_value = intent->call("getStringExtra", action_key);
+    if (!java_exception(wrapper).is_empty()) return result;
+    Variant notification_value = intent->call("getStringExtra", notification_key);
+    if (!java_exception(wrapper).is_empty()) return result;
+
+    result["action"] = String(action_value);
+    result["id"] = String(notification_value);
+
+    // Consume the extras so polling cannot deliver the same action repeatedly.
+    intent->call("removeExtra", action_key);
+    java_exception(wrapper);
+    intent->call("removeExtra", notification_key);
+    java_exception(wrapper);
+    return result;
 #endif
 }
 
