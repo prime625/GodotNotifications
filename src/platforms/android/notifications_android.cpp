@@ -32,16 +32,16 @@ Object *get_android_context(Object **r_wrapper, String *r_error) {
 
     Object *wrapper = engine->get_singleton("JavaClassWrapper");
     Object *runtime = engine->get_singleton("AndroidRuntime");
-    Variant context_value = runtime->call("getActivity");
+    Variant context_value = runtime->call("getApplicationContext");
     *r_error = java_exception(wrapper);
     if (!r_error->is_empty()) {
-        *r_error = String("Could not obtain Android Activity: ") + *r_error;
+        *r_error = String("Could not obtain Android ApplicationContext: ") + *r_error;
         return nullptr;
     }
 
     Object *context = as_object(context_value);
     if (context == nullptr) {
-        *r_error = "AndroidRuntime.getActivity() returned null.";
+        *r_error = "AndroidRuntime.getApplicationContext() returned null.";
         return nullptr;
     }
     *r_wrapper = wrapper;
