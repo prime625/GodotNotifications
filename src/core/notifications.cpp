@@ -78,9 +78,18 @@ void Notifications::_on_permission_request_result(const String &p_permission, bo
 bool Notifications::send(const Dictionary &p_notification) {
 #ifdef ANDROID_ENABLED
     Engine *engine = Engine::get_singleton();
-    Object *plugin = engine ? engine->get_singleton("GodotNotifications") : nullptr;
+    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) {
+        UtilityFunctions::push_warning(
+            "GodotNotifications: Android Java plugin singleton was not registered. "
+            "Check that the GodotNotifications editor plugin is enabled, the AAR is included "
+            "in the Gradle export, and the exported APK was rebuilt and reinstalled."
+        );
+        return false;
+    }
+
+    Object *plugin = engine->get_singleton("GodotNotifications");
     if (plugin == nullptr) {
-        UtilityFunctions::push_warning("GodotNotifications: Android plugin singleton is unavailable. Check that the AAR is included in the Android export.");
+        UtilityFunctions::push_warning("GodotNotifications: Java plugin singleton lookup failed.");
         return false;
     }
 
