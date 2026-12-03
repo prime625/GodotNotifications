@@ -164,14 +164,26 @@ bool android_notifications_send(const Dictionary &p_notification) {
         return false;
     }
 
-    // The channel-aware constructor requires Android 8.0 (API 26+) or newer.
-    Variant builder_value = builder_class->call("Builder", context, channel_id);
+    // Use the long-standing Builder(Context) constructor instead of the
+    // API-26 Builder(Context, channelId) overload. Some JavaClassWrapper
+    // overload-resolution paths fail to resolve the two-argument overload.
+    Variant builder_value = builder_class->call("Builder", context);
     error = java_exception(wrapper);
     Object *builder = as_object(builder_value);
     if (!error.is_empty() || builder == nullptr) {
         UtilityFunctions::push_error(error.is_empty()
-            ? "GodotNotifications: Could not create Notification.Builder (Android 8.0+ required)."
-            : String("GodotNotifications: Could not create Notification.Builder: ") + error);
+            ? String("GodotNotifications: Notification.Builder(Context) returned null (Variant type: ") +
+                    itos(builder_value.get_type()) + ")."
+            : String("GodotNotifications: Could not create Notification.Builder(Context): ") + error);
+        return false;
+    }
+
+    // Notification channels are required on Android 8.0 (API 26+) and
+    // channel creation above already ensures this channel exists.
+    builder->call("setChannelId", channel_id);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        UtilityFunctions::push_error(String("GodotNotifications: setChannelId failed: ") + error);
         return false;
     }
 
