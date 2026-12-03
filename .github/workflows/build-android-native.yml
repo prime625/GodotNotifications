@@ -52,12 +52,12 @@ jobs:
           echo "$ANDROID_NDK_ROOT"
           test -f "$ANDROID_NDK_ROOT/ndk-build"
 
-      - name: Clone godot-cpp
+      - name: Build
         run: |
-          git clone --depth 1 \
-            --branch godot-4.7.2-stable \
-            https://github.com/godotengine/godot-cpp.git \
-            godot-cpp
+          scons platform=android \
+            target=${{ matrix.target }} \
+            arch=${{ matrix.arch }} \
+            api_version=4.7
 
       - name: Build
         run: |
