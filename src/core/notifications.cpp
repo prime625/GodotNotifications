@@ -2,6 +2,7 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/main_loop.hpp>
+#include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -75,8 +76,30 @@ void Notifications::_on_permission_request_result(const String &p_permission, bo
 }
 
 bool Notifications::send(const Dictionary &p_notification) {
-    UtilityFunctions::push_warning("GodotNotifications: send() backend is not wired yet.");
+#ifdef ANDROID_ENABLED
+    Engine *engine = Engine::get_singleton();
+    Object *plugin = engine ? engine->get_singleton("GodotNotifications") : nullptr;
+    if (plugin == nullptr) {
+        UtilityFunctions::push_warning("GodotNotifications: Android plugin singleton is unavailable. Check that the AAR is included in the Android export.");
+        return false;
+    }
+
+    const String title = String(p_notification.get("title", "Notification"));
+    const String body = String(p_notification.get("body", ""));
+    const String channel = String(p_notification.get("channel", "general"));
+    const String id = String(p_notification.get("id", "notification"));
+
+    // Android notification IDs are integers. Hash the caller's stable string ID.
+    int notification_id = static_cast<int>(id.hash() & 0x7fffffff);
+    if (notification_id == 0) notification_id = 1;
+
+    Variant result = plugin->call("showBasicNotification", title, body, notification_id, channel);
+    return result.get_type() == Variant::BOOL && static_cast<bool>(result);
+#else
+    (void)p_notification;
+    UtilityFunctions::push_warning("GodotNotifications: send() is currently implemented for Android only.");
     return false;
+#endif
 }
 
 bool Notifications::schedule(const Dictionary &p_notification) {
