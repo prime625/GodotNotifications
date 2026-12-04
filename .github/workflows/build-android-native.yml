@@ -77,9 +77,38 @@ jobs:
           path: addons/notifications/bin/android/${{ matrix.gdext_arch }}/libgodot_notifications.so
           if-no-files-found: error
 
+  build-aar:
+    name: Build Android companion AAR
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build release AAR
+        working-directory: android
+        run: gradle --no-daemon :plugin:assembleRelease
+      - name: Upload companion AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: notifications-aar-release
+          path: android/plugin/build/outputs/aar/plugin-release.aar
+          if-no-files-found: error
+
   package:
     name: Package Android addon
-    needs: build-android
+    needs: [build-android, build-aar]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout addon metadata
@@ -92,9 +121,18 @@ jobs:
           path: package/addons/notifications/bin/android
           merge-multiple: false
 
+      - name: Download companion AAR
+        uses: actions/download-artifact@v4
+        with:
+          name: notifications-aar-release
+          path: package/addons/notifications/bin/android_plugin
+
       - name: Arrange binaries and package addon
         run: |
           mkdir -p package/addons/notifications
+          if [ -f package/addons/notifications/bin/android_plugin/plugin-release.aar ]; then
+            mv package/addons/notifications/bin/android_plugin/plugin-release.aar package/addons/notifications/bin/android_plugin/notifications-release.aar
+          fi
           for abi in arm64 arm32 x86_64 x86; do
             mkdir -p "package/addons/notifications/bin/android/$abi"
             if [ -f "package/addons/notifications/bin/android/notifications-$abi/libgodot_notifications.so" ]; then
@@ -105,6 +143,9 @@ jobs:
           done
           cp addons/notifications/notifications.gdextension package/addons/notifications/
           cp addons/notifications/README.md package/addons/notifications/
+          cp addons/notifications/plugin.cfg package/addons/notifications/
+          mkdir -p package/addons/notifications/export
+          cp addons/notifications/export/export_plugin.gd package/addons/notifications/export/
           (cd package && zip -r ../GodotNotifications-Android-Addon.zip addons/notifications)
           find package/addons/notifications -type f -print
 
