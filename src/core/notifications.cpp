@@ -106,8 +106,12 @@ Dictionary Notifications::consume_action() {
 }
 
 bool Notifications::schedule(const Dictionary &p_notification) {
-    UtilityFunctions::push_warning("GodotNotifications: schedule() backend is not wired yet.");
+#ifdef ANDROID_ENABLED
+    return android_notifications_schedule(p_notification);
+#else
+    (void)p_notification;
     return false;
+#endif
 }
 
 bool Notifications::cancel(const String &p_id) {
@@ -126,7 +130,11 @@ void Notifications::cancel_all() {
 }
 
 Array Notifications::get_pending() const {
+#ifdef ANDROID_ENABLED
+    return android_notifications_get_pending();
+#else
     return Array();
+#endif
 }
 
 void Notifications::_emit_permission_result(bool p_granted) {
