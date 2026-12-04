@@ -31,8 +31,9 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
             if (id.isEmpty()) return false;
             long when = item.optLong("timestamp", 0L) * 1000L;
             if (when <= System.currentTimeMillis()) return false;
+            Context context = getActivity().getApplicationContext();
             saveItem(id, item);
-            setAlarm(id, item, when);
+            setAlarm(context, id, item, when);
             return true;
         } catch (JSONException e) {
             android.util.Log.e("GodotNotifications", "Invalid schedule JSON", e);
