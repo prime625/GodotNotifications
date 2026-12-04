@@ -150,3 +150,12 @@ while the app remains fully closed without opening it; that requires a native
 Android receiver/service and manifest integration. A dedicated dismiss-only button
 will be added with that receiver-based milestone rather than pretending a launch
 action is a background dismiss operation.
+
+
+## Android background scheduling companion (initial integration)
+
+The repository now includes an Android Plugin v2 library under `android/plugin`. It provides an AlarmManager receiver, a boot receiver, persistent schedule records, and a Godot singleton named `GodotNotifications`. The C++ `schedule()`, scheduled cancellation, and `get_pending()` methods are wired to that singleton.
+
+For Android exports, enable the `GodotNotifications Android Export` editor plugin in Project Settings → Plugins and enable Gradle Build in the Android export preset. The companion AAR is supplied by the GitHub Actions build artifact.
+
+**Current limitations:** the first scheduling API accepts a Unix `timestamp` in seconds. Daily and weekly repeats currently use fixed 24-hour / 7-day intervals after delivery, not local-calendar wall-clock recurrence. Exact-alarm permission UX, action/tap callbacks, and full device validation are still pending. Android force-stop prevents alarms until the user launches the app again.
