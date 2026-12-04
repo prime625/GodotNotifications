@@ -6,6 +6,7 @@
 namespace godot {
 bool android_notifications_is_available();
 bool android_notifications_send(const Dictionary &p_notification);
+Dictionary android_notifications_consume_action();
 bool android_notifications_cancel(const String &p_id);
 void android_notifications_cancel_all();
 }
