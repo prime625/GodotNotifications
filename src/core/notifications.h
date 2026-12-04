@@ -18,6 +18,7 @@ public:
     String get_platform_name() const;
     void request_permission();
     bool send(const Dictionary &p_notification);
+    Dictionary consume_action();
     bool schedule(const Dictionary &p_notification);
     bool cancel(const String &p_id);
     void cancel_all();
