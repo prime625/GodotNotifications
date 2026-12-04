@@ -96,14 +96,14 @@ jobs:
         uses: android-actions/setup-android@v4
       - name: Install Android platform
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Build release AAR
+      - name: Build debug and release AARs
         working-directory: android
-        run: gradle --no-daemon :plugin:assembleRelease
-      - name: Upload companion AAR
+        run: gradle --no-daemon :plugin:assembleDebug :plugin:assembleRelease
+      - name: Upload companion AARs
         uses: actions/upload-artifact@v4
         with:
-          name: notifications-aar-release
-          path: android/plugin/build/outputs/aar/plugin-release.aar
+          name: notifications-aar
+          path: android/plugin/build/outputs/aar/plugin-*.aar
           if-no-files-found: error
 
   package:
@@ -121,18 +121,23 @@ jobs:
           path: package/addons/notifications/bin/android
           merge-multiple: false
 
-      - name: Download companion AAR
+      - name: Download companion AARs
         uses: actions/download-artifact@v4
         with:
-          name: notifications-aar-release
+          name: notifications-aar
           path: package/addons/notifications/bin/android_plugin
 
       - name: Arrange binaries and package addon
         run: |
           mkdir -p package/addons/notifications
+          if [ -f package/addons/notifications/bin/android_plugin/plugin-debug.aar ]; then
+            mv package/addons/notifications/bin/android_plugin/plugin-debug.aar package/addons/notifications/bin/android_plugin/notifications-debug.aar
+          fi
           if [ -f package/addons/notifications/bin/android_plugin/plugin-release.aar ]; then
             mv package/addons/notifications/bin/android_plugin/plugin-release.aar package/addons/notifications/bin/android_plugin/notifications-release.aar
           fi
+          test -f package/addons/notifications/bin/android_plugin/notifications-debug.aar
+          test -f package/addons/notifications/bin/android_plugin/notifications-release.aar
           for abi in arm64 arm32 x86_64 x86; do
             mkdir -p "package/addons/notifications/bin/android/$abi"
             if [ -f "package/addons/notifications/bin/android/notifications-$abi/libgodot_notifications.so" ]; then
