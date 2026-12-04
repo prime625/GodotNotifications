@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -127,6 +128,50 @@ bool create_channel(Object *p_wrapper, const Variant &p_context,
 int notification_id_from_string(const String &p_id) {
     int id = static_cast<int>(p_id.hash() & 0x7fffffff);
     return id == 0 ? 1 : id;
+}
+
+// Decode a bitmap from a real Android filesystem path. user:// paths are
+// converted to Godot's writable app-data directory before calling Android.
+bool decode_notification_bitmap(Object *p_wrapper, const String &p_path,
+        Variant *r_bitmap, String *r_error) {
+    String resolved_path = p_path;
+
+    if (resolved_path.begins_with("user://")) {
+        ProjectSettings *settings = ProjectSettings::get_singleton();
+        if (settings == nullptr) {
+            *r_error = "ProjectSettings is unavailable; cannot resolve user:// image path.";
+            return false;
+        }
+        resolved_path = settings->globalize_path(resolved_path);
+    } else if (resolved_path.begins_with("res://")) {
+        *r_error = "res:// images are inside the exported PCK and cannot be decoded directly by Android BitmapFactory. Copy the image to user:// first, then pass its user:// path.";
+        return false;
+    } else if (!resolved_path.begins_with("/")) {
+        *r_error = "Image path must be an absolute filesystem path or a user:// path.";
+        return false;
+    }
+
+    Variant factory_class_value = p_wrapper->call("wrap", String("android.graphics.BitmapFactory"));
+    *r_error = java_exception(p_wrapper);
+    Object *factory_class = variant_object(factory_class_value);
+    if (!r_error->is_empty() || factory_class == nullptr) {
+        if (r_error->is_empty()) {
+            *r_error = "Could not access android.graphics.BitmapFactory.";
+        }
+        return false;
+    }
+
+    Variant bitmap_value = factory_class->call("decodeFile", resolved_path);
+    *r_error = java_exception(p_wrapper);
+    if (!r_error->is_empty() || variant_object(bitmap_value) == nullptr) {
+        if (r_error->is_empty()) {
+            *r_error = String("BitmapFactory.decodeFile() could not decode image: ") + resolved_path;
+        }
+        return false;
+    }
+
+    *r_bitmap = bitmap_value;
+    return true;
 }
 
 // Build an immutable activity PendingIntent that reopens the Godot app and
@@ -296,6 +341,22 @@ bool android_notifications_send(const Dictionary &p_notification) {
         return false;
     }
 
+    // Optional large icon shown beside the notification text.
+    String large_icon_path = String(p_notification.get("large_icon_path", ""));
+    if (!large_icon_path.is_empty()) {
+        Variant large_icon_bitmap;
+        if (!decode_notification_bitmap(wrapper, large_icon_path, &large_icon_bitmap, &error)) {
+            UtilityFunctions::push_error(String("GodotNotifications: large_icon_path: ") + error);
+            return false;
+        }
+        builder->call("setLargeIcon", large_icon_bitmap);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: setLargeIcon failed: ") + error);
+            return false;
+        }
+    }
+
     builder->call("setContentTitle", title);
     error = java_exception(wrapper);
     if (!error.is_empty()) {
@@ -364,8 +425,69 @@ bool android_notifications_send(const Dictionary &p_notification) {
         }
     }
 
-    // Use Android's native BigTextStyle so long content expands in the shade.
-    if (!big_text.is_empty()) {
+    // Use Android's native BigPictureStyle when an image_path is supplied.
+    // This produces an expandable image notification in the system shade.
+    String image_path = String(p_notification.get("image_path", ""));
+    if (!image_path.is_empty()) {
+        Variant picture_bitmap;
+        if (!decode_notification_bitmap(wrapper, image_path, &picture_bitmap, &error)) {
+            UtilityFunctions::push_error(String("GodotNotifications: image_path: ") + error);
+            return false;
+        }
+
+        Variant picture_style_class_value = wrapper->call("wrap", String("android.app.Notification$BigPictureStyle"));
+        error = java_exception(wrapper);
+        Object *picture_style_class = variant_object(picture_style_class_value);
+        if (!error.is_empty() || picture_style_class == nullptr) {
+            UtilityFunctions::push_error(error.is_empty()
+                    ? "GodotNotifications: Notification.BigPictureStyle is unavailable."
+                    : String("GodotNotifications: Could not access Notification.BigPictureStyle: ") + error);
+            return false;
+        }
+
+        Variant picture_style_value = picture_style_class->call("Notification$BigPictureStyle");
+        error = java_exception(wrapper);
+        Object *picture_style = variant_object(picture_style_value);
+        if (!error.is_empty() || picture_style == nullptr) {
+            UtilityFunctions::push_error(error.is_empty()
+                    ? "GodotNotifications: Notification$BigPictureStyle constructor returned no Java object."
+                    : String("GodotNotifications: Could not create BigPictureStyle: ") + error);
+            return false;
+        }
+
+        picture_style->call("bigPicture", picture_bitmap);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: BigPictureStyle.bigPicture failed: ") + error);
+            return false;
+        }
+
+        picture_style->call("setBigContentTitle", title);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: BigPictureStyle.setBigContentTitle failed: ") + error);
+            return false;
+        }
+
+        if (!summary_text.is_empty()) {
+            picture_style->call("setSummaryText", summary_text);
+            error = java_exception(wrapper);
+            if (!error.is_empty()) {
+                UtilityFunctions::push_error(String("GodotNotifications: BigPictureStyle.setSummaryText failed: ") + error);
+                return false;
+            }
+        }
+
+        builder->call("setStyle", picture_style_value);
+        error = java_exception(wrapper);
+        if (!error.is_empty()) {
+            UtilityFunctions::push_error(String("GodotNotifications: Notification.Builder.setStyle(BigPictureStyle) failed: ") + error);
+            return false;
+        }
+    }
+
+    // Use Android's native BigTextStyle when no image is supplied.
+    if (image_path.is_empty() && !big_text.is_empty()) {
         Variant style_class_value = wrapper->call("wrap", String("android.app.Notification$BigTextStyle"));
         error = java_exception(wrapper);
         Object *style_class = variant_object(style_class_value);
