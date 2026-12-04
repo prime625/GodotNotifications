@@ -3,6 +3,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/json.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -669,7 +670,48 @@ Dictionary android_notifications_consume_action() {
 #endif
 }
 
+bool android_notifications_schedule(const Dictionary &p_notification) {
+    Engine *engine = Engine::get_singleton();
+    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) {
+        UtilityFunctions::push_error("GodotNotifications: Android companion plugin singleton is unavailable. Enable the GodotNotifications Android export plugin and use Gradle export.");
+        return false;
+    }
+    Object *plugin = engine->get_singleton("GodotNotifications");
+    Variant result = plugin->call("scheduleNotification", JSON::stringify(p_notification));
+    return bool(result);
+}
+
+void android_notifications_cancel_all_scheduled() {
+    Engine *engine = Engine::get_singleton();
+    if (engine != nullptr && engine->has_singleton("GodotNotifications")) {
+        engine->get_singleton("GodotNotifications")->call("cancelAllScheduledNotifications");
+    }
+}
+
+Array android_notifications_get_pending() {
+    Array result;
+    Engine *engine = Engine::get_singleton();
+    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) return result;
+    Object *plugin = engine->get_singleton("GodotNotifications");
+    Variant raw = plugin->call("getPendingNotifications");
+    if (raw.get_type() != Variant::STRING) return result;
+    Variant parsed = JSON::parse_string(String(raw));
+    if (parsed.get_type() != Variant::DICTIONARY) return result;
+    Dictionary items = parsed;
+    Array keys = items.keys();
+    for (int i = 0; i < keys.size(); i++) {
+        Dictionary item = items[keys[i]];
+        item["id"] = keys[i];
+        result.append(item);
+    }
+    return result;
+}
+
 bool android_notifications_cancel(const String &p_id) {
+    Engine *plugin_engine = Engine::get_singleton();
+    if (plugin_engine != nullptr && plugin_engine->has_singleton("GodotNotifications")) {
+        plugin_engine->get_singleton("GodotNotifications")->call("cancelScheduledNotification", p_id);
+    }
 #ifndef ANDROID_ENABLED
     (void)p_id;
     return false;
@@ -706,6 +748,7 @@ bool android_notifications_cancel(const String &p_id) {
 }
 
 void android_notifications_cancel_all() {
+    android_notifications_cancel_all_scheduled();
 #ifdef ANDROID_ENABLED
     String error;
     Object *wrapper = nullptr;
