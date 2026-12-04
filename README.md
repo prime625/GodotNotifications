@@ -54,7 +54,15 @@ func _on_permission_result(granted: bool) -> void:
         "body": "Your daily devotion is waiting.",
         "channel": "devotions",
         "channel_name": "Devotions",
-        "sound": true
+        "sound": true,
+        "big_text": "Your full message appears when the notification is expanded.",
+        "subtext": "Daily reminder",
+        "summary_text": "Open the app to continue",
+        "color": 0x4A90E2,
+        "priority": 1,
+        "category": "reminder",
+        "auto_cancel": true,
+        "show_when": true
     })
 
     print("Notification sent: ", sent)
@@ -79,3 +87,66 @@ The `.gdextension` file maps debug and release Android exports to the same ABI-s
 ## Compatibility
 
 Targets Godot 4.7.x and `godot-cpp` 10.0.0-stable / API 4.7. Keep those versions aligned.
+
+
+## Rich notification options (Android)
+
+`send()` accepts these optional keys in addition to `id`, `title`, `body`, `channel`, `channel_name`, and `sound`:
+
+- `big_text`: expanded content rendered with Android `Notification.BigTextStyle`. When omitted or empty, the regular compact notification is used.
+- `summary_text`: optional summary shown by `BigTextStyle`.
+- `subtext`: optional secondary line.
+- `color`: optional notification accent color. Accepts RGB (`0xRRGGBB`) or ARGB (`0xAARRGGBB`) integer values.
+- `priority`: Android priority from `-2` (minimum) through `2` (maximum); defaults to `0` (default). Android 8.0+ channel importance and user settings take precedence over legacy priority.
+- `category`: optional Android category string, such as `"reminder"`, `"message"`, or `"event"`.
+- `auto_cancel`: whether tapping the notification dismisses it; defaults to `true`.
+- `show_when`: whether to display the notification timestamp; defaults to `true`.
+
+Android controls the final notification layout and may alter colors or presentation based on device theme, API level, and user settings. Notification channel settings are user-controlled after channel creation.
+
+
+## Notification actions (Android)
+
+`send()` accepts an optional `actions` Array. Each item is a Dictionary with:
+
+- `id`: unique action identifier (required).
+- `title`: button label (required).
+- `icon`: optional Android drawable resource ID; defaults to `0` (no custom icon).
+
+Example:
+
+```gdscript
+notifications.notification_opened.connect(func(data):
+    print("Notification opened: ", data)
+)
+notifications.notification_action.connect(func(id, action, text):
+    print("Notification action: ", id, " / ", action)
+)
+
+notifications.send({
+    "id": "build_finished",
+    "title": "Build finished",
+    "body": "Your Android build is ready.",
+    "channel": "builds",
+    "channel_name": "Builds",
+    "actions": [
+        {"id": "open_build", "title": "Open"},
+        {"id": "view_log", "title": "View log"}
+    ]
+})
+
+# Call when the app starts/resumes to consume a notification launch action.
+var action_data := notifications.consume_action()
+if not action_data.is_empty():
+    print(action_data)
+```
+
+Action buttons and notification taps reopen the Godot app and pass the notification
+ID/action ID through the Activity launch Intent. Call `consume_action()` on startup
+(or when the app resumes) to consume the payload. The method emits
+`notification_opened` for the default `open` action and `notification_action` for
+custom action IDs. This Java-free backend does not yet support executing an action
+while the app remains fully closed without opening it; that requires a native
+Android receiver/service and manifest integration. A dedicated dismiss-only button
+will be added with that receiver-based milestone rather than pretending a launch
+action is a background dismiss operation.
