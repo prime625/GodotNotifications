@@ -15,6 +15,7 @@ void Notifications::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_platform_name"), &Notifications::get_platform_name);
     ClassDB::bind_method(D_METHOD("request_permission"), &Notifications::request_permission);
     ClassDB::bind_method(D_METHOD("send", "notification"), &Notifications::send);
+    ClassDB::bind_method(D_METHOD("consume_action"), &Notifications::consume_action);
     ClassDB::bind_method(D_METHOD("schedule", "notification"), &Notifications::schedule);
     ClassDB::bind_method(D_METHOD("cancel", "id"), &Notifications::cancel);
     ClassDB::bind_method(D_METHOD("cancel_all"), &Notifications::cancel_all);
@@ -83,6 +84,24 @@ bool Notifications::send(const Dictionary &p_notification) {
     (void)p_notification;
     UtilityFunctions::push_warning("GodotNotifications: native notifications are currently implemented for Android only.");
     return false;
+#endif
+}
+
+Dictionary Notifications::consume_action() {
+#ifdef ANDROID_ENABLED
+    Dictionary data = android_notifications_consume_action();
+    if (!data.is_empty()) {
+        String action = String(data.get("action", ""));
+        String id = String(data.get("id", ""));
+        if (action == "open") {
+            _emit_notification_opened(data);
+        } else {
+            _emit_notification_action(id, action, "");
+        }
+    }
+    return data;
+#else
+    return Dictionary();
 #endif
 }
 
