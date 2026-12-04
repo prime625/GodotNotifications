@@ -8,11 +8,11 @@ import android.os.Build;
 import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.GodotPlugin;
 import org.godotengine.godot.plugin.UsedByGodot;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Iterator;
+import java.util.ArrayList;
 import java.util.List;
 
 public final class GodotNotificationsPlugin extends GodotPlugin {
@@ -23,27 +23,53 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
 
     @Override public String getPluginName() { return "GodotNotifications"; }
 
+    private Context appContext() {
+        return getActivity() == null ? null : getActivity().getApplicationContext();
+    }
+
+    /**
+     * Schedule a notification using a Unix timestamp in SECONDS.
+     * Optional repeat values: none, daily, weekly. Repeats preserve local wall-clock time.
+     * Optional exact=true requests an exact alarm when Android allows it; otherwise it falls back.
+     */
     @UsedByGodot
     public boolean scheduleNotification(String json) {
+        Context context = appContext();
+        if (context == null || json == null) return false;
         try {
             JSONObject item = new JSONObject(json);
-            String id = item.optString("id", "");
+            String id = item.optString("id", "").trim();
             if (id.isEmpty()) return false;
-            long when = item.optLong("timestamp", 0L) * 1000L;
-            if (when <= System.currentTimeMillis()) return false;
-            Context context = getActivity().getApplicationContext();
-            saveItem(id, item);
-            setAlarm(context, id, item, when);
+
+            long timestampSeconds = item.optLong("timestamp", 0L);
+            if (timestampSeconds <= 0L || timestampSeconds > Long.MAX_VALUE / 1000L) return false;
+            long whenMillis = timestampSeconds * 1000L;
+            if (whenMillis <= System.currentTimeMillis()) return false;
+
+            String repeat = item.optString("repeat", "none").toLowerCase(java.util.Locale.ROOT);
+            if (!"none".equals(repeat) && !"daily".equals(repeat) && !"weekly".equals(repeat)) {
+                return false;
+            }
+            if ("daily".equals(repeat) || "weekly".equals(repeat)) {
+                item.put("repeat_anchor", timestampSeconds);
+            }
+
+            // Do not overwrite the persisted record unless Android accepted the alarm request.
+            if (!setAlarm(context, id, item, whenMillis)) return false;
+            JSONObject all = readItems(context);
+            all.put(id, item);
+            writeItems(context, all);
             return true;
-        } catch (JSONException e) {
-            android.util.Log.e("GodotNotifications", "Invalid schedule JSON", e);
+        } catch (JSONException | SecurityException e) {
+            android.util.Log.e("GodotNotifications", "Could not schedule notification", e);
             return false;
         }
     }
 
     @UsedByGodot
     public boolean cancelScheduledNotification(String id) {
-        Context context = getActivity().getApplicationContext();
+        Context context = appContext();
+        if (context == null || id == null || id.isEmpty()) return false;
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         PendingIntent pi = pendingIntent(context, id, null);
         if (alarms != null) alarms.cancel(pi);
@@ -56,7 +82,8 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
 
     @UsedByGodot
     public void cancelAllScheduledNotifications() {
-        Context context = getActivity().getApplicationContext();
+        Context context = appContext();
+        if (context == null) return;
         JSONObject all = readItems(context);
         Iterator<String> keys = all.keys();
         List<String> ids = new ArrayList<>();
@@ -65,21 +92,63 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
     }
 
     @UsedByGodot
-    public String getPendingNotifications() { return readItems(getActivity().getApplicationContext()).toString(); }
+    public String getPendingNotifications() {
+        Context context = appContext();
+        return context == null ? "{}" : readItems(context).toString();
+    }
 
-    static void setAlarm(Context context, String id, JSONObject item, long when) {
+    static boolean setAlarm(Context context, String id, JSONObject item, long whenMillis) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarms == null) return;
+        if (alarms == null || whenMillis <= 0L) return false;
         PendingIntent pi = pendingIntent(context, id, item);
-        if (Build.VERSION.SDK_INT >= 23) {
-            if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
-                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
+        boolean requestExact = item != null && item.optBoolean("exact", false);
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (requestExact && alarms.canScheduleExactAlarms()) {
+                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+                } else {
+                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+                }
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                if (requestExact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+                else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+            } else if (requestExact) {
+                alarms.setExact(AlarmManager.RTC_WAKEUP, whenMillis, pi);
             } else {
-                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
+                alarms.set(AlarmManager.RTC_WAKEUP, whenMillis, pi);
             }
-        } else {
-            alarms.set(AlarmManager.RTC_WAKEUP, when, pi);
+            return true;
+        } catch (SecurityException e) {
+            android.util.Log.w("GodotNotifications", "Exact alarm permission unavailable; retrying inexact", e);
+            try {
+                if (Build.VERSION.SDK_INT >= 23) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+                else alarms.set(AlarmManager.RTC_WAKEUP, whenMillis, pi);
+                return true;
+            } catch (RuntimeException retryError) {
+                android.util.Log.e("GodotNotifications", "Could not set fallback alarm", retryError);
+                return false;
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.e("GodotNotifications", "Could not set alarm", e);
+            return false;
         }
+    }
+
+    /** Compute the next local-calendar occurrence after now, preserving the original local time. */
+    static long nextOccurrence(JSONObject item, long nowMillis) {
+        String repeat = item.optString("repeat", "none");
+        long anchorSeconds = item.optLong("repeat_anchor", item.optLong("timestamp", 0L));
+        if (anchorSeconds <= 0L) return 0L;
+        long anchorMillis = anchorSeconds * 1000L;
+        Calendar next = Calendar.getInstance();
+        next.setTimeInMillis(anchorMillis);
+        int field;
+        if ("daily".equals(repeat)) field = Calendar.DAY_OF_YEAR;
+        else if ("weekly".equals(repeat)) field = Calendar.WEEK_OF_YEAR;
+        else return 0L;
+        int amount = "daily".equals(repeat) ? 1 : 1;
+        while (next.getTimeInMillis() <= nowMillis) next.add(field, amount);
+        return next.getTimeInMillis();
     }
 
     static PendingIntent pendingIntent(Context context, String id, JSONObject item) {
@@ -94,16 +163,13 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
 
     static JSONObject readItems(Context context) {
         String raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ITEMS, "{}");
-        try { return new JSONObject(raw); } catch (JSONException e) { return new JSONObject(); }
+        try { return new JSONObject(raw); } catch (JSONException e) {
+            android.util.Log.e("GodotNotifications", "Corrupt schedule store; starting empty", e);
+            return new JSONObject();
+        }
     }
+
     static void writeItems(Context context, JSONObject items) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, items.toString()).apply();
-    }
-    private void saveItem(String id, JSONObject item) {
-        Context context = getActivity().getApplicationContext();
-        JSONObject all = readItems(context);
-        all.remove(id);
-        try { all.put(id, item); } catch (JSONException ignored) { }
-        writeItems(context, all);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, items.toString()).commit();
     }
 }
