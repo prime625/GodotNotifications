@@ -4,3 +4,7 @@ build/
 *.iml
 .idea/
 .DS_Store
+
+# Android Gradle-generated outputs are not source files.
+/android/notifications-aar/
+/android/plugin/build/
