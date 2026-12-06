@@ -20,6 +20,8 @@ public:
     bool send(const Dictionary &p_notification);
     Dictionary consume_action();
     bool schedule(const Dictionary &p_notification);
+    bool can_schedule_exact() const;
+    bool request_exact_alarm_permission();
     bool cancel(const String &p_id);
     void cancel_all();
     Array get_pending() const;
