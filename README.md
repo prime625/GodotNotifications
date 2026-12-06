@@ -4,27 +4,16 @@ A native Android notification GDExtension for Godot 4.7.x.
 
 ## Architecture
 
-- C++ GDExtension (`.so`) with no Android v2 plugin.
-- No AAR, Java plugin module, custom Gradle plugin, or custom Android build template.
-- Android framework calls are made through Godot's built-in `JavaClassWrapper` and `AndroidRuntime` singletons, following the approach used by GodotGalleryBridge.
-- Android native libraries are built in GitHub Actions for ARM64, ARM32, x86_64, and x86.
+- C++ GDExtension (`.so`) provides the public GDScript API and immediate Android notification support.
+- The Android companion plugin module supplies the manifest receivers and durable `AlarmManager` scheduling required for delivery when the Godot process is no longer running.
+- Scheduled notification data is persisted in app-private SharedPreferences.
+- Android libraries are built for ARM64, ARM32, x86_64, and x86.
 
 ## Current implementation
 
-Implemented in this version:
-- Check whether the Android Java bridge is available.
-- Request `POST_NOTIFICATIONS` permission using Godot's `OS.request_permission`.
-- Create notification channels.
-- Post an immediate local notification.
-- Cancel a notification by its string ID.
-- Cancel all notifications.
+Implemented: availability checks, runtime notification permission request, channels, immediate notifications, notification IDs, cancellation, notification actions/open intents, scheduled one-time notifications, daily/weekly recurrence, pending schedule listing, and reboot/package-replacement restoration.
 
-Not implemented yet:
-- Durable scheduled notifications (including delivery after the app process is killed).
-- Notification tap/open callbacks and action buttons.
-- iOS backend.
-
-The `schedule()` method currently returns `false` and warns that scheduling is not implemented. It does not pretend to schedule a notification.
+Scheduling and background delivery still require real-device testing. The companion Android plugin must be included in the Gradle export so Android can register `NotificationReceiver` and `BootReceiver`. A standalone `.so` cannot register Android manifest receivers by itself.
 
 ## GDScript example
 
@@ -75,6 +64,51 @@ Android 13 (API 33) and newer require the `POST_NOTIFICATIONS` runtime permissio
 Add that permission to the Android export preset / manifest if your Godot template does not already include it. The extension itself does not modify the Android manifest because it is a standalone `.so` addon.
 
 Android notification channels are created automatically on the first send. Android 8.0 (API 26) or newer is required by this initial backend.
+
+## Scheduled notifications (Android)
+
+`schedule()` accepts a Unix timestamp in **seconds**:
+
+```gdscript
+var when := int(Time.get_unix_time_from_system()) + 60
+var scheduled := notifications.schedule({
+    "id": "reminder_1",
+    "title": "Reminder",
+    "body": "This should appear in about one minute.",
+    "timestamp": when,
+    "exact": false, # Inexact alarms are more battery-friendly.
+    "repeat": "none" # "daily" or "weekly" are also supported.
+})
+print("Scheduled: ", scheduled)
+print("Pending: ", notifications.get_pending())
+```
+
+For exact timing on Android 12+, check and request the special access before scheduling:
+
+```gdscript
+if not notifications.can_schedule_exact():
+    notifications.request_exact_alarm_permission()
+    # The user must approve the Android settings screen. Check again
+    # after returning to the app.
+
+notifications.schedule({
+    "id": "exact_reminder",
+    "title": "Exact reminder",
+    "body": "Reminder",
+    "timestamp": int(Time.get_unix_time_from_system()) + 120,
+    "exact": true
+})
+```
+
+`can_schedule_exact()` reports current special access. `request_exact_alarm_permission()` opens Android's system settings screen; it does not grant access automatically. If exact access is unavailable, the current backend falls back to an inexact alarm.
+
+### Important Android lifecycle behaviour
+
+- Swiping the app away from Recents normally does not cancel an `AlarmManager` alarm. The receiver can post the notification without starting Godot.
+- Reboot clears scheduled alarms; `BootReceiver` recreates them from persisted app data after Android sends `BOOT_COMPLETED`.
+- Android force-stop is different: alarms and receivers for the package are suppressed until the user manually launches the app again. This is enforced by Android and cannot be bypassed by the addon.
+- OEM battery management may delay background work. Test on the target device.
+- Exact alarms are subject to Android special access and platform policy. Inexact alarms may be delayed.
 
 ## Build
 
