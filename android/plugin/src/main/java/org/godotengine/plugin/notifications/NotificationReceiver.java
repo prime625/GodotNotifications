@@ -28,11 +28,27 @@ public final class NotificationReceiver extends BroadcastReceiver {
 
         show(context, id, data);
 
-        String repeat = data.optString("repeat", "none");
+        String repeat = data.optString("repeat", "none").trim().toLowerCase(java.util.Locale.ROOT);
         if ("daily".equals(repeat) || "weekly".equals(repeat)) {
             long next = GodotNotificationsPlugin.nextOccurrence(data, System.currentTimeMillis());
-            if (next > 0L && !GodotNotificationsPlugin.setAlarm(context, id, data, next)) {
-                android.util.Log.e("GodotNotifications", "Could not schedule next recurring alarm: " + id);
+            if (next > 0L) {
+                // Persist the next occurrence as well as the original anchor.
+                // This keeps get_pending() accurate and lets reboot/time-change
+                // restoration reuse the exact next wall-clock occurrence.
+                try {
+                    data.put("timestamp", next / 1000L);
+                    if (GodotNotificationsPlugin.setAlarm(context, id, data, next)) {
+                        JSONObject all = GodotNotificationsPlugin.readItems(context);
+                        all.put(id, data);
+                        GodotNotificationsPlugin.writeItems(context, all);
+                    } else {
+                        android.util.Log.e("GodotNotifications", "Could not schedule next recurring alarm: " + id);
+                    }
+                } catch (JSONException e) {
+                    android.util.Log.e("GodotNotifications", "Could not persist next recurring occurrence: " + id, e);
+                }
+            } else {
+                android.util.Log.e("GodotNotifications", "Could not calculate next recurring occurrence: " + id);
             }
         } else {
             JSONObject all = GodotNotificationsPlugin.readItems(context);
