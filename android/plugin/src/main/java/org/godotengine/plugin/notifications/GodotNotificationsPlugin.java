@@ -4,6 +4,8 @@ import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Build;
 import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.GodotPlugin;
@@ -95,6 +97,34 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
     public String getPendingNotifications() {
         Context context = appContext();
         return context == null ? "{}" : readItems(context).toString();
+    }
+
+    /** Returns whether exact alarms are currently permitted for this app. */
+    @UsedByGodot
+    public boolean canScheduleExactAlarms() {
+        Context context = appContext();
+        if (context == null) return false;
+        if (Build.VERSION.SDK_INT < 31) return true;
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return alarms != null && alarms.canScheduleExactAlarms();
+    }
+
+    /** Opens Android's special-access screen for exact alarms (Android 12+). */
+    @UsedByGodot
+    public boolean requestExactAlarmPermission() {
+        Context context = appContext();
+        if (context == null) return false;
+        if (Build.VERSION.SDK_INT < 31 || canScheduleExactAlarms()) return true;
+        try {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + context.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.e("GodotNotifications", "Could not open exact-alarm settings", e);
+            return false;
+        }
     }
 
     static boolean setAlarm(Context context, String id, JSONObject item, long whenMillis) {
