@@ -670,6 +670,23 @@ Dictionary android_notifications_consume_action() {
 #endif
 }
 
+bool android_notifications_can_schedule_exact() {
+    Engine *engine = Engine::get_singleton();
+    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) return false;
+    Object *plugin = engine->get_singleton("GodotNotifications");
+    return bool(plugin->call("canScheduleExactAlarms"));
+}
+
+bool android_notifications_request_exact_permission() {
+    Engine *engine = Engine::get_singleton();
+    if (engine == nullptr || !engine->has_singleton("GodotNotifications")) {
+        UtilityFunctions::push_error("GodotNotifications: Android companion plugin singleton is unavailable. Enable the GodotNotifications Android export plugin and use Gradle export.");
+        return false;
+    }
+    Object *plugin = engine->get_singleton("GodotNotifications");
+    return bool(plugin->call("requestExactAlarmPermission"));
+}
+
 bool android_notifications_schedule(const Dictionary &p_notification) {
     Engine *engine = Engine::get_singleton();
     if (engine == nullptr || !engine->has_singleton("GodotNotifications")) {
