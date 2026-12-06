@@ -17,6 +17,8 @@ void Notifications::_bind_methods() {
     ClassDB::bind_method(D_METHOD("send", "notification"), &Notifications::send);
     ClassDB::bind_method(D_METHOD("consume_action"), &Notifications::consume_action);
     ClassDB::bind_method(D_METHOD("schedule", "notification"), &Notifications::schedule);
+    ClassDB::bind_method(D_METHOD("can_schedule_exact"), &Notifications::can_schedule_exact);
+    ClassDB::bind_method(D_METHOD("request_exact_alarm_permission"), &Notifications::request_exact_alarm_permission);
     ClassDB::bind_method(D_METHOD("cancel", "id"), &Notifications::cancel);
     ClassDB::bind_method(D_METHOD("cancel_all"), &Notifications::cancel_all);
     ClassDB::bind_method(D_METHOD("get_pending"), &Notifications::get_pending);
@@ -110,6 +112,22 @@ bool Notifications::schedule(const Dictionary &p_notification) {
     return android_notifications_schedule(p_notification);
 #else
     (void)p_notification;
+    return false;
+#endif
+}
+
+bool Notifications::can_schedule_exact() const {
+#ifdef ANDROID_ENABLED
+    return android_notifications_can_schedule_exact();
+#else
+    return false;
+#endif
+}
+
+bool Notifications::request_exact_alarm_permission() {
+#ifdef ANDROID_ENABLED
+    return android_notifications_request_exact_permission();
+#else
     return false;
 #endif
 }
