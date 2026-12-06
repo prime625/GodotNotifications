@@ -48,12 +48,20 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
             long whenMillis = timestampSeconds * 1000L;
             if (whenMillis <= System.currentTimeMillis()) return false;
 
-            String repeat = item.optString("repeat", "none").toLowerCase(java.util.Locale.ROOT);
+            String repeat = item.optString("repeat", "none").trim().toLowerCase(java.util.Locale.ROOT);
             if (!"none".equals(repeat) && !"daily".equals(repeat) && !"weekly".equals(repeat)) {
                 return false;
             }
+            // Store a normalized value so receivers behave consistently even if
+            // callers pass values such as "DAILY" or "Weekly".
+            item.put("repeat", repeat);
             if ("daily".equals(repeat) || "weekly".equals(repeat)) {
+                // Keep the first requested occurrence as the recurrence anchor.
+                // timestamp is advanced after each delivery and is what callers
+                // see as the next pending occurrence.
                 item.put("repeat_anchor", timestampSeconds);
+            } else {
+                item.remove("repeat_anchor");
             }
 
             // Do not overwrite the persisted record unless Android accepted the alarm request.
@@ -166,18 +174,28 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
 
     /** Compute the next local-calendar occurrence after now, preserving the original local time. */
     static long nextOccurrence(JSONObject item, long nowMillis) {
-        String repeat = item.optString("repeat", "none");
+        String repeat = item.optString("repeat", "none").trim().toLowerCase(java.util.Locale.ROOT);
         long anchorSeconds = item.optLong("repeat_anchor", item.optLong("timestamp", 0L));
-        if (anchorSeconds <= 0L) return 0L;
-        long anchorMillis = anchorSeconds * 1000L;
+        if (anchorSeconds <= 0L || anchorSeconds > Long.MAX_VALUE / 1000L) return 0L;
+
         Calendar next = Calendar.getInstance();
-        next.setTimeInMillis(anchorMillis);
-        int field;
-        if ("daily".equals(repeat)) field = Calendar.DAY_OF_YEAR;
-        else if ("weekly".equals(repeat)) field = Calendar.WEEK_OF_YEAR;
-        else return 0L;
-        int amount = "daily".equals(repeat) ? 1 : 1;
-        while (next.getTimeInMillis() <= nowMillis) next.add(field, amount);
+        next.setTimeInMillis(anchorSeconds * 1000L);
+
+        final int field;
+        if ("daily".equals(repeat)) {
+            field = Calendar.DAY_OF_YEAR;
+        } else if ("weekly".equals(repeat)) {
+            field = Calendar.WEEK_OF_YEAR;
+        } else {
+            return 0L;
+        }
+
+        // Calendar.add follows the device's local calendar and preserves the
+        // wall-clock time across daylight-saving transitions, unlike adding a
+        // fixed 24-hour / 7-day millisecond value.
+        while (next.getTimeInMillis() <= nowMillis) {
+            next.add(field, 1);
+        }
         return next.getTimeInMillis();
     }
 
