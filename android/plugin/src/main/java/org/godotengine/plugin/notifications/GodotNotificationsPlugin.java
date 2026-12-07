@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
 import android.os.Build;
+import android.os.UserManager;
 import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.GodotPlugin;
 import org.godotengine.godot.plugin.UsedByGodot;
@@ -209,8 +210,36 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
         return PendingIntent.getBroadcast(context, id.hashCode(), intent, flags);
     }
 
+    /**
+     * Keep schedules in device-protected storage so the boot receiver can read
+     * them before the first unlock after a restart (Android 7.0+).
+     * Existing credential-protected schedules are migrated when possible.
+     */
+    static Context storageContext(Context context) {
+        if (Build.VERSION.SDK_INT < 24) return context;
+        Context deviceContext = context.createDeviceProtectedStorageContext();
+        try {
+            String deviceItems = deviceContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_ITEMS, null);
+            UserManager userManager = (UserManager) context.getSystemService(Context.USER_SERVICE);
+            // Credential-protected preferences cannot be accessed before unlock.
+            if (userManager != null && userManager.isUserUnlocked()) {
+                String credentialItems = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString(KEY_ITEMS, null);
+                if ((deviceItems == null || "{}".equals(deviceItems))
+                        && credentialItems != null && !"{}".equals(credentialItems)) {
+                    deviceContext.moveSharedPreferencesFrom(context, PREFS);
+                }
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.w("GodotNotifications", "Could not migrate schedule storage", e);
+        }
+        return deviceContext;
+    }
+
     static JSONObject readItems(Context context) {
-        String raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ITEMS, "{}");
+        Context store = storageContext(context);
+        String raw = store.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ITEMS, "{}");
         try { return new JSONObject(raw); } catch (JSONException e) {
             android.util.Log.e("GodotNotifications", "Corrupt schedule store; starting empty", e);
             return new JSONObject();
@@ -218,6 +247,7 @@ public final class GodotNotificationsPlugin extends GodotPlugin {
     }
 
     static void writeItems(Context context, JSONObject items) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, items.toString()).commit();
+        Context store = storageContext(context);
+        store.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, items.toString()).commit();
     }
 }
