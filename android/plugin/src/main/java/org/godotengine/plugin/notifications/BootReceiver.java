@@ -12,6 +12,7 @@ public final class BootReceiver extends BroadcastReceiver {
         if (intent == null) return;
         String action = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 && !Intent.ACTION_TIME_CHANGED.equals(action)
                 && !Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
@@ -55,9 +56,10 @@ public final class BootReceiver extends BroadcastReceiver {
                     continue;
                 }
             } else if (when <= now) {
-                // Expired one-shot alarms should not unexpectedly fire after reboot.
-                invalidIds.add(id);
-                continue;
+                // The device may have been powered off when this one-shot alarm
+                // became due. Deliver it shortly after boot instead of silently
+                // leaving an expired schedule behind or discarding it.
+                when = now + 1000L;
             }
 
             if (when > now) {
