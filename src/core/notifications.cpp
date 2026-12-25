@@ -4,7 +4,11 @@
 #include <godot_cpp/classes/main_loop.hpp>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/os.hpp>
+#if defined(ANDROID_ENABLED)
 #include "../platforms/android/notifications_android.h"
+#elif defined(IOS_ENABLED)
+#include "../platforms/ios/notifications_ios.h"
+#endif
 #include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -24,6 +28,7 @@ void Notifications::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_pending"), &Notifications::get_pending);
 
     ClassDB::bind_method(D_METHOD("_on_permission_request_result", "permission", "granted"), &Notifications::_on_permission_request_result);
+    ClassDB::bind_method(D_METHOD("_emit_permission_result", "granted"), &Notifications::_emit_permission_result);
 
     ADD_SIGNAL(MethodInfo("permission_result", PropertyInfo(Variant::BOOL, "granted")));
     ADD_SIGNAL(MethodInfo("notification_received", PropertyInfo(Variant::DICTIONARY, "data")));
@@ -36,7 +41,7 @@ bool Notifications::is_available() const {
 #ifdef ANDROID_ENABLED
     return android_notifications_is_available();
 #elif defined(IOS_ENABLED)
-    return false;
+    return ios_notifications_is_available();
 #else
     return false;
 #endif
@@ -68,6 +73,8 @@ void Notifications::request_permission() {
     if (already_granted) {
         _emit_permission_result(true);
     }
+#elif defined(IOS_ENABLED)
+    ios_notifications_request_permission(Callable(this, "_emit_permission_result"));
 #else
     _emit_permission_result(false);
 #endif
@@ -82,9 +89,11 @@ void Notifications::_on_permission_request_result(const String &p_permission, bo
 bool Notifications::send(const Dictionary &p_notification) {
 #ifdef ANDROID_ENABLED
     return android_notifications_send(p_notification);
+#elif defined(IOS_ENABLED)
+    return ios_notifications_send(p_notification);
 #else
     (void)p_notification;
-    UtilityFunctions::push_warning("GodotNotifications: native notifications are currently implemented for Android only.");
+    UtilityFunctions::push_warning("GodotNotifications: native notifications are available on Android and iOS only.");
     return false;
 #endif
 }
@@ -102,6 +111,18 @@ Dictionary Notifications::consume_action() {
         }
     }
     return data;
+#elif defined(IOS_ENABLED)
+    Dictionary data = ios_notifications_consume_action();
+    if (!data.is_empty()) {
+        String action = String(data.get("action", "open"));
+        String id = String(data.get("id", ""));
+        if (action == "open") {
+            _emit_notification_opened(data);
+        } else {
+            _emit_notification_action(id, action, "");
+        }
+    }
+    return data;
 #else
     return Dictionary();
 #endif
@@ -110,6 +131,8 @@ Dictionary Notifications::consume_action() {
 bool Notifications::schedule(const Dictionary &p_notification) {
 #ifdef ANDROID_ENABLED
     return android_notifications_schedule(p_notification);
+#elif defined(IOS_ENABLED)
+    return ios_notifications_schedule(p_notification);
 #else
     (void)p_notification;
     return false;
@@ -119,6 +142,9 @@ bool Notifications::schedule(const Dictionary &p_notification) {
 bool Notifications::can_schedule_exact() const {
 #ifdef ANDROID_ENABLED
     return android_notifications_can_schedule_exact();
+#elif defined(IOS_ENABLED)
+    // iOS has no separate exact-alarm permission. Delivery timing remains system-managed.
+    return true;
 #else
     return false;
 #endif
@@ -127,6 +153,9 @@ bool Notifications::can_schedule_exact() const {
 bool Notifications::request_exact_alarm_permission() {
 #ifdef ANDROID_ENABLED
     return android_notifications_request_exact_permission();
+#elif defined(IOS_ENABLED)
+    // There is no iOS equivalent to Android's exact-alarm settings permission.
+    return true;
 #else
     return false;
 #endif
@@ -135,6 +164,8 @@ bool Notifications::request_exact_alarm_permission() {
 bool Notifications::cancel(const String &p_id) {
 #ifdef ANDROID_ENABLED
     return android_notifications_cancel(p_id);
+#elif defined(IOS_ENABLED)
+    return ios_notifications_cancel(p_id);
 #else
     (void)p_id;
     return false;
@@ -144,12 +175,16 @@ bool Notifications::cancel(const String &p_id) {
 void Notifications::cancel_all() {
 #ifdef ANDROID_ENABLED
     android_notifications_cancel_all();
+#elif defined(IOS_ENABLED)
+    ios_notifications_cancel_all();
 #endif
 }
 
 Array Notifications::get_pending() const {
 #ifdef ANDROID_ENABLED
     return android_notifications_get_pending();
+#elif defined(IOS_ENABLED)
+    return ios_notifications_get_pending();
 #else
     return Array();
 #endif

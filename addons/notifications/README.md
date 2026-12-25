@@ -2,8 +2,13 @@
 
 Copy this folder to `res://addons/notifications/`.
 
-This addon is a standalone C++ GDExtension. It does not use an AAR, Android v2 plugin, or custom Gradle build.
+This is a shared C++ GDExtension for Android and iOS.
 
-After GitHub Actions builds the binaries, the `bin/android/<abi>/` folder contains the precompiled `.so` files. The `.gdextension` descriptor loads the matching ABI automatically.
+- Android binaries are in `bin/android/<abi>/` and the Android companion AAR is in `bin/android_plugin/`.
+- iOS binaries are packaged as device/simulator XCFrameworks in `bin/ios/`, together with the matching `godot-cpp` XCFramework dependency.
 
-See the repository README for the supported API and current limitations.
+After copying the addon, enable **GodotNotifications Export Support** in Project Settings → Plugins. The export plugin adds the Android companion AAR during Gradle exports and links Apple's `UserNotifications` framework during iOS exports.
+
+Build artifacts are produced by the repository's GitHub Actions workflows. The iOS build must run on macOS with Xcode; it cannot be compiled on a Linux or Android-only environment.
+
+See the repository README for the shared GDScript API and the current platform differences.

@@ -1,19 +1,21 @@
 # GodotNotifications
 
-A native Android notification GDExtension for Godot 4.7.x.
+A native Android and iOS notification GDExtension for Godot 4.7.x and later compatible Godot 4.x releases.
 
 ## Architecture
 
-- C++ GDExtension (`.so`) provides the public GDScript API and immediate Android notification support.
-- The Android companion plugin module supplies the manifest receivers and durable `AlarmManager` scheduling required for delivery when the Godot process is no longer running.
-- Scheduled notification data is persisted in app-private SharedPreferences.
-- Android libraries are built for ARM64, ARM32, x86_64, and x86.
+- The shared C++ GDExtension exposes one GDScript API on both mobile platforms.
+- Android uses an ABI-specific `.so` plus the Android companion AAR for durable `AlarmManager` scheduling and reboot restoration.
+- iOS uses an Objective-C++ `UserNotifications` backend packaged as an XCFramework for iOS devices and simulators.
+- iOS scheduled notification records are mirrored in `UserDefaults` so `get_pending()` can return the addon's own schedule list.
 
 ## Current implementation
 
-Implemented: availability checks, runtime notification permission request, channels, immediate notifications, notification IDs, cancellation, notification actions/open intents, scheduled one-time notifications, daily/weekly recurrence, pending schedule listing, and reboot/package-replacement restoration.
+Android: permission requests, channels, immediate notifications, cancellation, notification actions/open intents, scheduled one-time notifications, daily/weekly recurrence, pending schedule listing, and reboot/package-replacement restoration.
 
-Scheduling and background delivery still require real-device testing. The companion Android plugin must be included in the Gradle export so Android can register `NotificationReceiver` and `BootReceiver`. A standalone `.so` cannot register Android manifest receivers by itself.
+iOS: notification permission requests, immediate local notifications, one-time scheduled notifications, daily/weekly calendar repeats, cancellation, pending schedule listing, and default notification-tap payload consumption.
+
+The platform APIs are not identical. Android-only notification actions, exact-alarm settings, rich styles, and channel controls are not fully reproduced on iOS. iOS delivery is controlled by the operating system and may be delayed by system policy. Both backends still require real-device testing.
 
 ## GDScript example
 
@@ -56,6 +58,16 @@ func _on_permission_result(granted: bool) -> void:
 
     print("Notification sent: ", sent)
 ```
+
+## iOS support
+
+The iOS backend uses Apple's `UNUserNotificationCenter`. Build it on macOS with Xcode; the GitHub Actions workflow **Build iOS GDExtension** creates device/simulator XCFrameworks for debug and release. Download the `GodotNotifications-iOS-Addon` artifact and copy `addons/notifications` into your project, replacing the existing addon folder so the `.gdextension` file and both XCFramework dependencies are included.
+
+In the Godot editor, enable **GodotNotifications Export Support** under Project Settings → Plugins. This export plugin links the iOS `UserNotifications` system framework into the exported Xcode project and continues to add the Android companion AAR for Android Gradle exports. Then export through Godot's iOS export preset using the iOS export template that exactly matches your installed Godot editor version (4.8 in your current project).
+
+Call `request_permission()` and listen for `permission_result` just as on Android. iOS does not have Android's exact-alarm permission screen; `can_schedule_exact()` returns `true` for API compatibility, but that does not guarantee exact delivery. `schedule()` uses local calendar triggers for `none`, `daily`, and `weekly` repeats. For repeating iOS reminders, the calendar trigger starts at the next matching local time/weekday; unlike Android's alarm backend, it does not preserve a distant first-occurrence anchor when the supplied timestamp is several days ahead.
+
+The iOS backend installs a notification-center delegate only when another delegate has not already been assigned. If another iOS plugin or native app integration already owns that delegate, this addon leaves it untouched; that integration must handle foreground presentation and notification-tap callbacks itself. Custom action buttons are not yet implemented on iOS.
 
 ## Android permission
 
@@ -112,15 +124,15 @@ notifications.schedule({
 
 ## Build
 
-Open GitHub Actions and run **Build Android GDExtension (All ABIs)**.
+Open GitHub Actions and run **Build Android GDExtension (All ABIs)** for Android or **Build iOS GDExtension** for iOS. The iOS workflow runs on macOS because Apple SDKs and Xcode are required.
 
-Download the `GodotNotifications-Android-Addon` artifact, extract it, and copy `addons/notifications` into your project.
+For Android, download the `GodotNotifications-Android-Addon` artifact. For iOS, download the `GodotNotifications-iOS-Addon` artifact. Extract the relevant archive and copy `addons/notifications` into your project.
 
-The `.gdextension` file maps debug and release Android exports to the same ABI-specific prebuilt `.so`, as in GodotGalleryBridge.
+The `.gdextension` file maps Android exports to ABI-specific `.so` files and iOS exports to debug/release XCFrameworks, with the matching `godot-cpp` XCFramework listed as an iOS dependency.
 
 ## Compatibility
 
-Targets Godot 4.7.x and `godot-cpp` 10.0.0-stable / API 4.7. Keep those versions aligned.
+Targets Godot 4.7.x and `godot-cpp` 10.0.0-stable / API 4.7. The extension descriptor declares compatibility minimum 4.7; use matching Godot export templates and test the final iOS archive on a physical device.
 
 
 ## Rich notification options (Android)

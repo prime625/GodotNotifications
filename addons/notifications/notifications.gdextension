@@ -15,3 +15,14 @@ android.release.x86_64 = "res://addons/notifications/bin/android/x86_64/libgodot
 
 android.debug.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
 android.release.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
+
+ios.debug = "res://addons/notifications/bin/ios/libgodot_notifications.ios.template_debug.xcframework"
+ios.release = "res://addons/notifications/bin/ios/libgodot_notifications.ios.template_release.xcframework"
+
+[dependencies]
+ios.debug = {
+    "res://addons/notifications/bin/ios/libgodot-cpp.ios.template_debug.xcframework": ""
+}
+ios.release = {
+    "res://addons/notifications/bin/ios/libgodot-cpp.ios.template_release.xcframework": ""
+}

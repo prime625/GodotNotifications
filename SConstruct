@@ -27,7 +27,8 @@ env.Append(
         "src",
         "src/core",
         "src/platforms",
-        "src/platforms/android"
+        "src/platforms/android",
+        "src/platforms/ios"
     ]
 )
 
@@ -37,12 +38,24 @@ if env["platform"] == "android":
     sources += Glob("src/platforms/android/*.cpp")
 elif env["platform"] == "ios":
     sources += Glob("src/platforms/ios/*.mm")
+    # Objective-C++ is used for Apple's UserNotifications framework.
+    env.Append(OBJCXXFLAGS=["-fobjc-arc"])
 
 if env["platform"] == "android":
     abi = {"x86_32": "x86"}.get(env["arch"], env["arch"])
     target_dir = os.path.join("addons", "notifications", "bin", "android", abi)
     os.makedirs(target_dir, exist_ok=True)
     target = os.path.join(target_dir, "libgodot_notifications.so")
+    library = env.SharedLibrary(target=target, source=sources)
+elif env["platform"] == "ios":
+    target_dir = os.path.join("addons", "notifications", "bin", "ios")
+    os.makedirs(target_dir, exist_ok=True)
+    simulator_suffix = ".simulator" if env.get("ios_simulator", False) else ""
+    target = os.path.join(
+        target_dir,
+        "libgodot_notifications.ios.{}{}.a".format(env["target"], simulator_suffix)
+    )
+    library = env.StaticLibrary(target=target, source=sources)
 else:
     target_dir = os.path.join("addons", "notifications", "bin")
     os.makedirs(target_dir, exist_ok=True)
@@ -52,6 +65,6 @@ else:
         + env["suffix"]
         + env["SHLIBSUFFIX"]
     )
+    library = env.SharedLibrary(target=target, source=sources)
 
-library = env.SharedLibrary(target=target, source=sources)
 Default(library)
