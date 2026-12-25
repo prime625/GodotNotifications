@@ -107,7 +107,7 @@ Dictionary Notifications::consume_action() {
         if (action == "open") {
             _emit_notification_opened(data);
         } else {
-            _emit_notification_action(id, action, "");
+            _emit_notification_action(id, action, String(data.get("text", "")));
         }
     }
     return data;
@@ -119,7 +119,7 @@ Dictionary Notifications::consume_action() {
         if (action == "open") {
             _emit_notification_opened(data);
         } else {
-            _emit_notification_action(id, action, "");
+            _emit_notification_action(id, action, String(data.get("text", "")));
         }
     }
     return data;

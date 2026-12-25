@@ -13,9 +13,9 @@ A native Android and iOS notification GDExtension for Godot 4.7.x and later comp
 
 Android: permission requests, channels, immediate notifications, cancellation, notification actions/open intents, scheduled one-time notifications, daily/weekly recurrence, pending schedule listing, and reboot/package-replacement restoration.
 
-iOS: notification permission requests, immediate local notifications, one-time scheduled notifications, daily/weekly calendar repeats, cancellation, pending schedule listing, and default notification-tap payload consumption.
+iOS: notification permission requests, immediate local notifications, one-time scheduled notifications, daily/weekly calendar repeats, cancellation, pending schedule listing, custom notification action buttons, and notification tap/action payload consumption.
 
-The platform APIs are not identical. Android-only notification actions, exact-alarm settings, rich styles, and channel controls are not fully reproduced on iOS. iOS delivery is controlled by the operating system and may be delayed by system policy. Both backends still require real-device testing.
+The platform APIs are not identical. Android-only exact-alarm settings, rich styles, and channel controls are not fully reproduced on iOS. iOS delivery is controlled by the operating system and may be delayed by system policy. Both backends still require real-device testing.
 
 ## GDScript example
 
@@ -67,7 +67,7 @@ In the Godot editor, enable **GodotNotifications Export Support** under Project 
 
 Call `request_permission()` and listen for `permission_result` just as on Android. iOS does not have Android's exact-alarm permission screen; `can_schedule_exact()` returns `true` for API compatibility, but that does not guarantee exact delivery. `schedule()` uses local calendar triggers for `none`, `daily`, and `weekly` repeats. For repeating iOS reminders, the calendar trigger starts at the next matching local time/weekday; unlike Android's alarm backend, it does not preserve a distant first-occurrence anchor when the supplied timestamp is several days ahead.
 
-The iOS backend installs a notification-center delegate only when another delegate has not already been assigned. If another iOS plugin or native app integration already owns that delegate, this addon leaves it untouched; that integration must handle foreground presentation and notification-tap callbacks itself. Custom action buttons are not yet implemented on iOS.
+The iOS backend installs a notification-center delegate only when another delegate has not already been assigned. If another iOS plugin or native app integration already owns that delegate, this addon leaves it untouched; that integration must handle foreground presentation and notification-tap/action callbacks itself. iOS action categories are registered before the notification request is submitted, and existing categories from the host app or other plugins are preserved.
 
 ## Android permission
 
@@ -197,6 +197,40 @@ Android receiver/service and manifest integration. A dedicated dismiss-only butt
 will be added with that receiver-based milestone rather than pretending a launch
 action is a background dismiss operation.
 
+
+
+## Notification actions (iOS)
+
+Both `send()` and `schedule()` accept the same optional `actions` Array used by Android. Each entry requires `id` and `title`. This addon passes up to ten actions to iOS; compact banners may show only the first two, depending on the notification presentation and available space.
+
+```gdscript
+notifications.notification_opened.connect(func(data):
+    print("Notification opened: ", data)
+)
+
+notifications.notification_action.connect(func(id, action, text):
+    print("Notification ", id, " action: ", action, " text: ", text)
+)
+
+notifications.send({
+    "id": "verse_of_the_day",
+    "title": "Your verse is ready",
+    "body": "Take a moment to read today's verse.",
+    "actions": [
+        {"id": "read_verse", "title": "Read verse"},
+        {"id": "remind_later", "title": "Remind me later"},
+        {"id": "mark_read", "title": "Mark read"}
+    ]
+})
+```
+
+Supported iOS-only action options:
+
+- `foreground`: whether tapping the action should bring the app to the foreground; defaults to `true`.
+- `destructive`: marks the action as destructive in the system UI; defaults to `false`.
+- `authentication_required`: asks iOS to require device authentication before performing the action; defaults to `false`.
+
+Action identifiers are returned through `notification_action(id, action, text)` after `consume_action()` is called. For standard button actions, `text` is an empty string. iOS text-input actions are not implemented yet. When `foreground` is `false`, the action does not request foreground activation; consume its saved payload the next time the app is opened/resumed. iOS controls how many buttons are visible in each presentation; compact banners commonly show only the first two actions, while an expanded notification can expose more.
 
 ## Android background scheduling companion (initial integration)
 

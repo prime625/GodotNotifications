@@ -44,6 +44,14 @@
     payload[@"title"] = request.content.title != nil ? request.content.title : @"";
     payload[@"body"] = request.content.body != nil ? request.content.body : @"";
 
+    // Text-input actions can attach a typed response. Standard buttons leave
+    // this field empty, keeping the payload shape consistent across actions.
+    NSString *text = @"";
+    if ([response isKindOfClass:[UNTextInputNotificationResponse class]]) {
+        text = ((UNTextInputNotificationResponse *)response).userText ?: @"";
+    }
+    payload[@"text"] = text;
+
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setObject:payload forKey:@"GodotNotifications.LastAction"];
     [defaults synchronize];
@@ -139,21 +147,135 @@ static UNMutableNotificationContent *make_content(const Dictionary &p_notificati
     return content;
 }
 
-static bool submit_request(UNNotificationRequest *p_request) {
+static NSArray<UNNotificationAction *> *make_notification_actions(
+        const Dictionary &p_notification, const String &p_notification_id,
+        NSString **r_category_identifier) {
+    if (r_category_identifier != nullptr) {
+        *r_category_identifier = nil;
+    }
+
+    Array actions = p_notification.get("actions", Array());
+    if (actions.is_empty()) {
+        return @[];
+    }
+
+    NSMutableArray<UNNotificationAction *> *native_actions = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen_identifiers = [NSMutableSet set];
+
+    // Apple documents up to ten actions when the notification UI has enough
+    // space; compact banners may expose only the first two. Keep the first ten
+    // valid entries in the order supplied by GDScript.
+    for (int i = 0; i < actions.size(); ++i) {
+        if (native_actions.count >= 10) {
+            UtilityFunctions::push_warning("GodotNotifications: iOS supports up to ten custom notification actions in this addon; extra actions are ignored.");
+            break;
+        }
+
+        if (actions[i].get_type() != Variant::DICTIONARY) {
+            UtilityFunctions::push_warning("GodotNotifications: Ignoring an iOS action that is not a Dictionary.");
+            continue;
+        }
+
+        Dictionary action = actions[i];
+        String action_id = String(action.get("id", ""));
+        String action_title = String(action.get("title", ""));
+        if (action_id.is_empty() || action_title.is_empty()) {
+            UtilityFunctions::push_warning("GodotNotifications: Ignoring an iOS action without both 'id' and 'title'.");
+            continue;
+        }
+
+        NSString *native_action_id = to_ns_string(action_id);
+        if ([native_action_id isEqualToString:UNNotificationDefaultActionIdentifier] ||
+                [native_action_id isEqualToString:UNNotificationDismissActionIdentifier] ||
+                [seen_identifiers containsObject:native_action_id]) {
+            UtilityFunctions::push_warning("GodotNotifications: Ignoring an iOS action with a reserved or duplicate id.");
+            continue;
+        }
+        [seen_identifiers addObject:native_action_id];
+
+        UNNotificationActionOptions options = (UNNotificationActionOptions)0;
+        // Match Android's current behavior by opening the app when a button is
+        // tapped. Set foreground=false to make the action non-foreground.
+        if (bool(action.get("foreground", true))) {
+            options |= UNNotificationActionOptionForeground;
+        }
+        if (bool(action.get("destructive", false))) {
+            options |= UNNotificationActionOptionDestructive;
+        }
+        if (bool(action.get("authentication_required", false))) {
+            options |= UNNotificationActionOptionAuthenticationRequired;
+        }
+
+        UNNotificationAction *native_action = [UNNotificationAction
+            actionWithIdentifier:native_action_id
+            title:to_ns_string(action_title)
+            options:options];
+        [native_actions addObject:native_action];
+    }
+
+    if (native_actions.count == 0) {
+        return @[];
+    }
+
+    // Categories are app-wide, so use a stable per-notification identifier.
+    // This prevents unrelated notifications with different button sets from
+    // accidentally sharing the same action layout.
+    NSString *category_identifier = [@"godot_notifications_" stringByAppendingString:to_ns_string(p_notification_id)];
+    if (r_category_identifier != nullptr) {
+        *r_category_identifier = category_identifier;
+    }
+    return [native_actions copy];
+}
+
+static bool submit_request(UNNotificationRequest *p_request,
+        NSArray<UNNotificationAction *> *p_actions = nil,
+        NSString *p_category_identifier = nil) {
     if (p_request == nil) {
         return false;
+    }
+
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+
+    // Categories must be registered before adding a request that references
+    // them. Merge with categories already registered by the host app or other
+    // plugins rather than replacing their definitions.
+    if (p_actions != nil && p_actions.count > 0 && p_category_identifier != nil) {
+        UNNotificationCategory *category = [UNNotificationCategory
+            categoryWithIdentifier:p_category_identifier
+            actions:p_actions
+            intentIdentifiers:@[]
+            options:(UNNotificationCategoryOptions)0];
+
+        [center getNotificationCategoriesWithCompletionHandler:^(NSSet<UNNotificationCategory *> *existing_categories) {
+            NSMutableSet<UNNotificationCategory *> *categories = existing_categories != nil
+                ? [existing_categories mutableCopy]
+                : [NSMutableSet set];
+
+            for (UNNotificationCategory *existing in [categories allObjects]) {
+                if ([existing.identifier isEqualToString:p_category_identifier]) {
+                    [categories removeObject:existing];
+                }
+            }
+            [categories addObject:category];
+            [center setNotificationCategories:categories];
+
+            [center addNotificationRequest:p_request withCompletionHandler:^(NSError *error) {
+                if (error != nil) {
+                    NSLog(@"GodotNotifications: iOS notification request failed: %@", error.localizedDescription);
+                }
+            }];
+        }];
+        return true;
     }
 
     // UNUserNotificationCenter is asynchronous. The public GDExtension API
     // reports whether the request was accepted for submission, not whether
     // iOS has displayed it yet.
-    [[UNUserNotificationCenter currentNotificationCenter]
-        addNotificationRequest:p_request
-        withCompletionHandler:^(NSError *error) {
-            if (error != nil) {
-                NSLog(@"GodotNotifications: iOS notification request failed: %@", error.localizedDescription);
-            }
-        }];
+    [center addNotificationRequest:p_request withCompletionHandler:^(NSError *error) {
+        if (error != nil) {
+            NSLog(@"GodotNotifications: iOS notification request failed: %@", error.localizedDescription);
+        }
+    }];
     return true;
 }
 
@@ -260,12 +382,19 @@ bool ios_notifications_send(const Dictionary &p_notification) {
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
         [center removeDeliveredNotificationsWithIdentifiers:@[native_identifier]];
         UNMutableNotificationContent *content = make_content(p_notification);
+        NSString *action_category_identifier = nil;
+        NSArray<UNNotificationAction *> *actions = make_notification_actions(
+            p_notification, identifier, &action_category_identifier);
+        if (actions.count > 0) {
+            content.categoryIdentifier = action_category_identifier;
+        }
+
         UNNotificationRequest *request = [UNNotificationRequest
             requestWithIdentifier:native_identifier
             content:content
             trigger:nil];
 
-        return submit_request(request);
+        return submit_request(request, actions, action_category_identifier);
     }
 }
 
@@ -285,12 +414,19 @@ bool ios_notifications_schedule(const Dictionary &p_notification) {
         }
 
         UNMutableNotificationContent *content = make_content(p_notification);
+        NSString *action_category_identifier = nil;
+        NSArray<UNNotificationAction *> *actions = make_notification_actions(
+            p_notification, identifier, &action_category_identifier);
+        if (actions.count > 0) {
+            content.categoryIdentifier = action_category_identifier;
+        }
+
         UNNotificationRequest *request = [UNNotificationRequest
             requestWithIdentifier:to_ns_string(identifier)
             content:content
             trigger:trigger];
 
-        if (!submit_request(request)) {
+        if (!submit_request(request, actions, action_category_identifier)) {
             return false;
         }
 
