@@ -4,7 +4,7 @@
 
 #include "notifications_ios.h"
 
-#include <godot_cpp/variant/json.hpp>
+#include <godot_cpp/classes/json.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 @interface GodotNotificationsCenterDelegate : NSObject <UNUserNotificationCenterDelegate>
