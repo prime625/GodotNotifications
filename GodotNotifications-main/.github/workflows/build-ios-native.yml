@@ -1,0 +1,118 @@
+name: Build iOS GDExtension
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'src/**'
+      - 'addons/notifications/**'
+      - 'SConstruct'
+      - '.github/workflows/build-ios-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build iOS ${{ matrix.target }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template_debug, template_release]
+
+    steps:
+      - name: Checkout extension
+        uses: actions/checkout@v4
+
+      - name: Checkout godot-cpp
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-cpp
+          ref: 10.0.0-stable
+          path: godot-cpp
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install SCons
+        run: python -m pip install --upgrade scons
+
+      - name: Build device and simulator libraries
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          scons platform=ios target="$BUILD_TARGET" arch=arm64 ios_simulator=no
+          scons platform=ios target="$BUILD_TARGET" arch=universal ios_simulator=yes
+
+      - name: Assemble XCFrameworks
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          IOS_DIR="addons/notifications/bin/ios"
+          EXT_DEVICE="$IOS_DIR/libgodot_notifications.ios.${BUILD_TARGET}.a"
+          EXT_SIMULATOR="$IOS_DIR/libgodot_notifications.ios.${BUILD_TARGET}.simulator.a"
+          CPP_DEVICE="godot-cpp/bin/libgodot-cpp.ios.${BUILD_TARGET}.arm64.a"
+          CPP_SIMULATOR="godot-cpp/bin/libgodot-cpp.ios.${BUILD_TARGET}.universal.simulator.a"
+
+          test -f "$EXT_DEVICE"
+          test -f "$EXT_SIMULATOR"
+          test -f "$CPP_DEVICE"
+          test -f "$CPP_SIMULATOR"
+
+          xcodebuild -create-xcframework \
+            -library "$EXT_DEVICE" \
+            -library "$EXT_SIMULATOR" \
+            -output "$IOS_DIR/libgodot_notifications.ios.${BUILD_TARGET}.xcframework"
+
+          xcodebuild -create-xcframework \
+            -library "$CPP_DEVICE" \
+            -library "$CPP_SIMULATOR" \
+            -output "$IOS_DIR/libgodot-cpp.ios.${BUILD_TARGET}.xcframework"
+
+      - name: Upload iOS framework artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotNotifications-iOS-${{ matrix.target }}
+          path: |
+            addons/notifications/bin/ios/libgodot_notifications.ios.${{ matrix.target }}.xcframework
+            addons/notifications/bin/ios/libgodot-cpp.ios.${{ matrix.target }}.xcframework
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Package iOS addon
+    needs: build-ios
+    runs-on: macos-15
+    steps:
+      - name: Checkout addon metadata
+        uses: actions/checkout@v4
+
+      - name: Download iOS frameworks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: GodotNotifications-iOS-*
+          path: package/addons/notifications/bin/ios
+          merge-multiple: true
+
+      - name: Package addon
+        run: |
+          set -euo pipefail
+          mkdir -p package/addons/notifications/export
+          cp addons/notifications/notifications.gdextension package/addons/notifications/
+          cp addons/notifications/README.md package/addons/notifications/
+          cp addons/notifications/plugin.cfg package/addons/notifications/
+          cp addons/notifications/export/export_plugin.gd package/addons/notifications/export/
+          (cd package && zip -r ../GodotNotifications-iOS-Addon.zip addons/notifications)
+
+      - name: Upload complete iOS addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotNotifications-iOS-Addon
+          path: GodotNotifications-iOS-Addon.zip
+          if-no-files-found: error
+          retention-days: 30

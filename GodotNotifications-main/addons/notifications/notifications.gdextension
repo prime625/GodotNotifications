@@ -1,0 +1,28 @@
+[configuration]
+entry_symbol = "notifications_library_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+android.debug.arm64 = "res://addons/notifications/bin/android/arm64/libgodot_notifications.so"
+android.release.arm64 = "res://addons/notifications/bin/android/arm64/libgodot_notifications.so"
+
+android.debug.arm32 = "res://addons/notifications/bin/android/arm32/libgodot_notifications.so"
+android.release.arm32 = "res://addons/notifications/bin/android/arm32/libgodot_notifications.so"
+
+android.debug.x86_64 = "res://addons/notifications/bin/android/x86_64/libgodot_notifications.so"
+android.release.x86_64 = "res://addons/notifications/bin/android/x86_64/libgodot_notifications.so"
+
+android.debug.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
+android.release.x86 = "res://addons/notifications/bin/android/x86/libgodot_notifications.so"
+
+ios.debug = "res://addons/notifications/bin/ios/libgodot_notifications.ios.template_debug.xcframework"
+ios.release = "res://addons/notifications/bin/ios/libgodot_notifications.ios.template_release.xcframework"
+
+[dependencies]
+ios.debug = {
+    "res://addons/notifications/bin/ios/libgodot-cpp.ios.template_debug.xcframework": ""
+}
+ios.release = {
+    "res://addons/notifications/bin/ios/libgodot-cpp.ios.template_release.xcframework": ""
+}
